@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 # Logical OQL / scenario names → usb-adc-stack channels (BoardNet).
@@ -68,6 +69,51 @@ def adc_sensor_alias(raw_sensor_id: Any = "v1") -> tuple[str, str]:
     if sensor_id.startswith("ai") and sensor_id[2:].isdigit():
         return _alias(int(sensor_id[2:]), "v")
     return sensor_id, sensor_id
+
+
+_ADC_MAX_CHANNEL = 8
+
+
+def _channel_alias_names(channel_index: int) -> set[str]:
+    """Every spelling of one physical ADC input (0-based channel index).
+
+    Only channel spellings belong here. Logical names such as ``cisnienie`` or
+    ``pressure`` stay under the caller's control: a scenario override or a CLI
+    ``--sensor`` value must not be overwritten by the firmware refresh.
+    """
+    number = channel_index + 1
+    return {
+        f"ai{number:02d}",
+        f"AI{number:02d}",
+        f"ai{number}",
+        f"AI{number}",
+        f"pi{number}",
+        f"PI{number}",
+        f"v{number}",
+        f"V{number}",
+        f"vi{number}",
+        f"VI{number}",
+        f"ip{number}",
+        f"IP{number}",
+    }
+
+
+def adc_sensor_aliases(raw_sensor_id: Any = "v1") -> set[str]:
+    """Every name that resolves to the same ADC channel as *raw_sensor_id*.
+
+    Scenarios, the HUI panels and the backend do not share one spelling
+    (``AI01``, ``ai01``, ``PI1``, ``v1`` …). A calibrated reading has to be
+    visible under every spelling: a consumer waiting on ``PI1`` must see the
+    refresh of ``AI01``, otherwise the wait polls a value that never moves.
+    """
+    public_sensor_id, oqlos_sensor_id = adc_sensor_alias(raw_sensor_id)
+    match = re.fullmatch(r"ai(\d{2})", oqlos_sensor_id)
+    if match is None:
+        return {str(raw_sensor_id), public_sensor_id, oqlos_sensor_id}
+    channel_index = int(match.group(1)) - 1
+    if not 0 <= channel_index < _ADC_MAX_CHANNEL:
+        return {str(raw_sensor_id), public_sensor_id, oqlos_sensor_id}
+    return _channel_alias_names(channel_index) | {public_sensor_id, oqlos_sensor_id}
 
 
 def normalize_adc_read_result(result: Any, requested_sensor_id: Any = "v1") -> Any:

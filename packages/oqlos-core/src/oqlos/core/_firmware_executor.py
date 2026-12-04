@@ -79,6 +79,7 @@ class FirmwareExecutor:
         self._firmware = None
         self._plugin_gateway: Any | None = None
         self._on_sensors_observed = on_sensors_observed
+        self._sensor_refresh_error: str | None = None
 
         # Use plugin gateway instead of old hardware system. Prefer an injected,
         # already-initialized gateway over constructing a fresh one.
@@ -164,10 +165,22 @@ class FirmwareExecutor:
             fw = self._get_firmware()
             readings = fw.read_all_sensors()
             sensor_values.update(readings)
+            expand_aliases = getattr(fw, "expand_sensor_aliases", None)
+            if callable(expand_aliases):
+                sensor_values.update(expand_aliases(dict(readings)))
+            self._sensor_refresh_error = None
             if self._on_sensors_observed is not None:
                 self._on_sensors_observed(readings)
-        except Exception:
-            pass  # Keep existing mock values on failure
+        except Exception as exc:  # noqa: BLE001 - keep the last values, report once
+            # Silently keeping the previous values makes a dead sensor look
+            # like a stable one (WAIT_UNTIL then polls a frozen number), so a
+            # new failure is surfaced once instead of never.
+            message = f"{type(exc).__name__}: {exc}"
+            if message != self._sensor_refresh_error:
+                self._sensor_refresh_error = message
+                warn = getattr(self.out, "warn", None)
+                if callable(warn):
+                    warn(f"Could not refresh sensors from firmware: {exc}")
 
     def execute_firmware_action(
         self,
