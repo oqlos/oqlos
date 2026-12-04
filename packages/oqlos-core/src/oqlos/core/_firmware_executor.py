@@ -159,6 +159,11 @@ class FirmwareExecutor:
             return self.normalizer.coerce_generic_peripheral_value(value)
         return value
 
+    @property
+    def sensor_refresh_error(self) -> str | None:
+        """Last firmware sensor-read failure, or None when the last read worked."""
+        return self._sensor_refresh_error
+
     def refresh_sensors_from_firmware(self, sensor_values: dict[str, float]) -> None:
         """Read all sensor values from firmware and update local cache."""
         try:
