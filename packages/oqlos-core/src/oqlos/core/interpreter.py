@@ -417,6 +417,11 @@ class OqlInterpreter(BaseInterpreter):
         """Delegate to FirmwareExecutor."""
         self._fw_exec.refresh_sensors_from_firmware(self.sensor_values)
 
+    @property
+    def sensor_refresh_error(self) -> str | None:
+        """Last firmware sensor-read failure, exposed to the action handlers."""
+        return getattr(self._fw_exec, "sensor_refresh_error", None)
+
     def _auto_mock_sensor(self, sensor: str, cond, val: float) -> float:
         """Delegate to SensorEvaluator."""
         return self._sensor_eval.auto_mock_sensor(sensor, cond, val)

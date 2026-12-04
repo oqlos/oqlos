@@ -274,7 +274,12 @@ def exec_action_wait_until(interp: "OqlInterpreter", act: OqlAction) -> "StepSta
             interp._refresh_sensors_from_firmware()
         except Exception as exc:  # noqa: BLE001 - reported and retried until TIMEOUT
             interp.out.warn(f"Could not refresh sensors during {label}: {exc}")
-        value = interp._coerce_float(interp.sensor_values.get(sensor))
+        refresh_error = getattr(interp, "sensor_refresh_error", None)
+        reported = interp._coerce_float(interp.sensor_values.get(sensor))
+        # A failed read leaves the previous value in the cache. It must never
+        # satisfy the wait: that is what made the rig report an identical
+        # pressure on every run while the analog input actually moved.
+        value = None if refresh_error else reported
         elapsed = time.monotonic() - started
         if value is not None and lo <= value <= hi:
             interp.vars.set(sensor, value)
@@ -283,9 +288,12 @@ def exec_action_wait_until(interp: "OqlInterpreter", act: OqlAction) -> "StepSta
         remaining = timeout_s - elapsed
         if remaining <= 0:
             message = (
-                f"WAIT_UNTIL timeout after {int(timeout_raw)} ms: {sensor}={value} "
+                f"WAIT_UNTIL timeout after {int(timeout_raw)} ms: "
+                f"{sensor}={value if value is not None else reported} "
                 f"not in {lo:g}..{hi:g} {unit}".strip()
             )
+            if refresh_error:
+                message += f" (firmware read failed: {refresh_error})"
             interp.errors.append(message)
             interp.out.error(message)
             return StepStatus.FAILED
