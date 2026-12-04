@@ -154,6 +154,10 @@ musi skoczyć o ~770 zliczeń. Brak ruchu = przewód, port PaHUB albo czujnik.
   `monag drift` (oqlos/oql-scenario#29).
 - Pomiary w sekcji 4/6 pochodzą z jednego riga (PaHUB2 + ADS1110, dzielnik 6.1);
   inny sprzęt wymaga własnego `scale`/`zero`.
+- Dokumenty w tym repozytorium podlegają standardowi Docs: plik musi leżeć w
+  `docs/information/` (albo innym katalogu właściwym dla `kind`), mieć blok
+  metadanych JSON w `---` oraz wszystkie wymagane znaczniki `<!-- docs:section … -->`
+  z niepustą treścią. Inaczej CI zgłasza `DOCS_METADATA`/`DOCS_SECTIONS`.
 
 <!-- docs:section next_actions -->
 ## Next actions
