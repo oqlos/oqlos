@@ -111,3 +111,19 @@ def test_refresh_failure_is_reported_once_and_keeps_the_last_value() -> None:
     assert cache["PI1"] == 5.6
     assert len(output.warnings) == 1
     assert "StackNet unreachable" in output.warnings[0]
+
+
+def test_firmware_without_alias_support_still_refreshes() -> None:
+    """Older adapters only implement read_all_sensors; they must keep working."""
+
+    class LegacyFirmware:
+        def read_all_sensors(self) -> dict[str, float]:
+            return {"AI01": 1.25}
+
+    executor = FirmwareExecutor(mode="execute", use_plugin_gateway=False)
+    executor._firmware = LegacyFirmware()
+    cache: dict[str, float] = {}
+
+    executor.refresh_sensors_from_firmware(cache)
+
+    assert cache == {"AI01": 1.25}
