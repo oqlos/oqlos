@@ -135,6 +135,7 @@ class FirmwareAdapter:
         self.mock = mock
         self.lung_motor_url = get_settings().lung_motor_url.rstrip("/")
         self._client: Any = None
+        self.last_read_failures: dict[str, str] = {}
 
     def _get_client(self):
         if self._client is None:
@@ -352,16 +353,22 @@ class FirmwareAdapter:
         """
         result: dict[str, float] = {}
         values_by_peripheral: dict[str, float] = {}
-        failed_peripherals: set[str] = set()
+        failed_peripherals: dict[str, str] = {}
+        self.last_read_failures = {}
         for cql_name, pid in _SENSOR_MAP.items():
             if pid not in values_by_peripheral and pid not in failed_peripherals:
                 try:
                     r = self._get_client().get(f"/api/v1/hardware/sensor/{pid}")
                     r.raise_for_status()
                     values_by_peripheral[pid] = _sensor_value(_response_mapping(r), "value")
-                except FIRMWARE_OPERATION_ERRORS:
-                    failed_peripherals.add(pid)
+                except FIRMWARE_OPERATION_ERRORS as exc:
+                    failed_peripherals[pid] = f"{type(exc).__name__}: {exc}"
                     values_by_peripheral[pid] = 0.0
+            if pid in failed_peripherals:
+                # The 0.0 keeps the historical return contract, but it must be
+                # distinguishable from a real zero reading: the interpreter
+                # uses this map to drop the value from its cache.
+                self.last_read_failures[cql_name] = failed_peripherals[pid]
             result[cql_name] = values_by_peripheral[pid]
         return result
 

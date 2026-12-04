@@ -173,9 +173,21 @@ class FirmwareExecutor:
             expand_aliases = getattr(fw, "expand_sensor_aliases", None)
             if callable(expand_aliases):
                 sensor_values.update(expand_aliases(dict(readings)))
+            # A failed peripheral comes back as 0.0 for compatibility. Keeping
+            # that in the cache would let a missing sensor look like a real zero
+            # reading, so the affected names (and their aliases) are dropped and
+            # consumers see "no value" instead.
+            failures = dict(getattr(fw, "last_read_failures", None) or {})
+            for name in failures:
+                dropped = {name}
+                if callable(expand_aliases):
+                    dropped.update(expand_aliases({name: 0.0}))
+                for alias in dropped:
+                    sensor_values.pop(alias, None)
             self._sensor_refresh_error = None
             if self._on_sensors_observed is not None:
-                self._on_sensors_observed(readings)
+                observed = {name: value for name, value in readings.items() if name not in failures}
+                self._on_sensors_observed(observed)
         except Exception as exc:  # noqa: BLE001 - keep the last values, report once
             # Silently keeping the previous values makes a dead sensor look
             # like a stable one (WAIT_UNTIL then polls a frozen number), so a

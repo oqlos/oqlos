@@ -16,8 +16,9 @@ from oqlos.hardware.client.adc import adc_sensor_aliases
 class FakeFirmware:
     """Firmware stand-in that returns the same readings as the real adapter."""
 
-    def __init__(self, values: dict[str, float]):
+    def __init__(self, values: dict[str, float], failures: dict[str, str] | None = None):
         self.values = values
+        self.last_read_failures = dict(failures or {})
 
     def read_all_sensors(self) -> dict[str, float]:
         return dict(self.values)
@@ -127,3 +128,37 @@ def test_firmware_without_alias_support_still_refreshes() -> None:
     executor.refresh_sensors_from_firmware(cache)
 
     assert cache == {"AI01": 1.25}
+
+
+def test_failed_peripheral_is_not_cached_as_a_zero_reading() -> None:
+    """A missing sensor must look missing, not like a real 0 mbar."""
+    firmware = FakeFirmware(
+        {"AI01": 0.0, "AI02": 0.25},
+        failures={"AI01": "ConnectError: StackNet unreachable"},
+    )
+    executor = _executor(firmware)
+    cache = {"PI1": 5.6, "AI01": 5.6, "AI02": 0.1}
+
+    executor.refresh_sensors_from_firmware(cache)
+
+    # The failing channel and all of its aliases are gone; the healthy one moved.
+    assert "PI1" not in cache
+    assert "AI01" not in cache
+    assert cache["AI02"] == pytest.approx(0.25)
+
+
+def test_failed_peripheral_is_not_reported_as_a_telemetry_reading() -> None:
+    observed: list[dict[str, float]] = []
+    executor = FirmwareExecutor(
+        mode="execute",
+        use_plugin_gateway=False,
+        on_sensors_observed=observed.append,
+    )
+    executor._firmware = FakeFirmware(
+        {"AI01": 0.0, "AI02": 0.25},
+        failures={"AI01": "ConnectError: StackNet unreachable"},
+    )
+
+    executor.refresh_sensors_from_firmware({})
+
+    assert observed == [{"AI02": 0.25}]
