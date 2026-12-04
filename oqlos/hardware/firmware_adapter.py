@@ -354,6 +354,21 @@ class FirmwareAdapter:
                 result[cql_name] = 0.0
         return result
 
+    def expand_sensor_aliases(self, readings: dict[str, float]) -> dict[str, float]:
+        """Repeat each reading under every alias of the same ADC channel.
+
+        One physical input is addressed as ``AI01``, ``ai01``, ``PI1`` or
+        ``v1`` depending on the consumer. The interpreter cache must expose
+        all of them so ``WAIT_UNTIL 'PI1'`` refreshes when ``AI01`` does.
+        """
+        from oqlos.hardware.client.adc import adc_sensor_aliases
+
+        expanded: dict[str, float] = {}
+        for name, value in readings.items():
+            for alias in adc_sensor_aliases(name):
+                expanded[alias] = value
+        return expanded
+
     # ── OQL action keywords ─────────────────────────────────────────────────
 
     _ACTION_KEYWORDS = {
