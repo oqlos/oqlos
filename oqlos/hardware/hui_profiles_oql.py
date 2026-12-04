@@ -15,11 +15,14 @@ Keys:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 _SET_RE = re.compile(
     r"""^\s*SET\s+['\"]([^'\"]+)['\"]\s+['\"]([^'\"]*)['\"]\s*$""",
@@ -243,58 +246,121 @@ def build_lung_profile_from_sets(sets: dict[str, str]) -> dict[str, Any]:
     return profile
 
 
+def _redact_db_url(db_url: str) -> str:
+    """Never put credentials from a database URL into a log line."""
+    return re.sub(r"//[^/@]*@", "//***@", db_url)
+
+
+_SQLITE_URL_RE = re.compile(r"^sqlite(?:\+\w+)?:///(?P<path>.+)$")
+
+
+def _db_sets_from_payload(raw: str | None) -> dict[str, str]:
+    """Map the `hardware-hui-config` section payload onto OQL SET keys."""
+    if not raw:
+        return {}
+    data = json.loads(raw)
+    db_sets: dict[str, str] = {}
+    if "timing" in data and isinstance(data["timing"], dict):
+        t = data["timing"]
+        if "min_hold_ms" in t:
+            db_sets["hui.timing.min_hold_ms"] = str(t["min_hold_ms"])
+        if "valve_stagger_ms" in t:
+            db_sets["hui.timing.valve_stagger_ms"] = str(t["valve_stagger_ms"])
+        if "skip_idle_pump_off" in t:
+            db_sets["hui.timing.skip_idle_pump_off"] = str(t["skip_idle_pump_off"])
+    if "lease" in data and isinstance(data["lease"], dict):
+        l = data["lease"]
+        if "ttl_ms" in l:
+            db_sets["hui.lease.ttl_ms"] = str(l["ttl_ms"])
+        if "renew_interval_seconds" in l:
+            db_sets["hui.lease.renew_interval_seconds"] = str(l["renew_interval_seconds"])
+        if "reuse_active" in l:
+            db_sets["hui.lease.reuse_active"] = str(l["reuse_active"])
+    if "discovery" in data and isinstance(data["discovery"], dict):
+        d = data["discovery"]
+        if "ttl_seconds" in d:
+            db_sets["hui.discovery.ttl_seconds"] = str(d["ttl_seconds"])
+    if "capability" in data and isinstance(data["capability"], dict):
+        c = data["capability"]
+        if "token_ttl_seconds" in c:
+            db_sets["hui.capability.token_ttl_seconds"] = str(c["token_ttl_seconds"])
+    if "lung" in data and isinstance(data["lung"], dict):
+        for k, v in data["lung"].items():
+            db_sets[f"hui.lung.{k}"] = str(v)
+    if "holds" in data and isinstance(data["holds"], dict):
+        for hold_name, hold_cfg in data["holds"].items():
+            if isinstance(hold_cfg, dict):
+                if "valves" in hold_cfg:
+                    valves_val = hold_cfg["valves"]
+                    if isinstance(valves_val, list):
+                        valves_val = ",".join(str(x) for x in valves_val)
+                    db_sets[f"hui.hold.{hold_name}.valves_on"] = str(valves_val)
+                if "pump_pct" in hold_cfg:
+                    db_sets[f"hui.hold.{hold_name}.pump_pct"] = str(hold_cfg["pump_pct"])
+    return db_sets
+
+
+def _load_sets_from_sqlite(db_url: str) -> dict[str, str] | None:
+    """Read the overlay with the standard library for ``sqlite:///`` URLs.
+
+    Returns ``None`` when the URL is not sqlite, so the caller can use the
+    SQLAlchemy path. This keeps the overlay working where SQLAlchemy is not
+    installed instead of silently losing every database override.
+    """
+    match = _SQLITE_URL_RE.match(db_url.strip())
+    if match is None:
+        return None
+    from pathlib import Path as _Path
+    import sqlite3
+
+    db_path = _Path(match.group("path"))
+    if not db_path.is_file():
+        return {}
+    try:
+        connection = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            row = connection.execute(
+                "SELECT data FROM config_sections WHERE section = 'hardware-hui-config'"
+            ).fetchone()
+        finally:
+            connection.close()
+    except sqlite3.Error as exc:
+        logger.warning("HUI config overlay unreadable from %s: %s", db_path, exc)
+        return {}
+    try:
+        return _db_sets_from_payload(row[0] if row else None)
+    except (TypeError, ValueError) as exc:
+        logger.warning("HUI config overlay in %s is not valid JSON: %s", db_path, exc)
+        return {}
+
+
 def _load_sets_from_db() -> dict[str, str]:
     db_url = os.getenv("CONFIG_DATABASE_URL") or os.getenv("DATABASE_URL")
     if not db_url:
         return {}
+    sqlite_sets = _load_sets_from_sqlite(db_url)
+    if sqlite_sets is not None:
+        return sqlite_sets
     try:
         from sqlalchemy import create_engine, text
+    except ImportError:
+        # A missing driver used to strip every override without a trace.
+        logger.warning(
+            "HUI config overlay skipped: SQLAlchemy is not installed for %s",
+            _redact_db_url(db_url),
+        )
+        return {}
+    try:
         engine = create_engine(db_url)
         with engine.connect() as conn:
-            row = conn.execute(text("SELECT data FROM config_sections WHERE section = 'hardware-hui-config'")).fetchone()
-            if not row or not row[0]:
-                return {}
-            data = json.loads(row[0])
-            db_sets: dict[str, str] = {}
-            if "timing" in data and isinstance(data["timing"], dict):
-                t = data["timing"]
-                if "min_hold_ms" in t:
-                    db_sets["hui.timing.min_hold_ms"] = str(t["min_hold_ms"])
-                if "valve_stagger_ms" in t:
-                    db_sets["hui.timing.valve_stagger_ms"] = str(t["valve_stagger_ms"])
-                if "skip_idle_pump_off" in t:
-                    db_sets["hui.timing.skip_idle_pump_off"] = str(t["skip_idle_pump_off"])
-            if "lease" in data and isinstance(data["lease"], dict):
-                l = data["lease"]
-                if "ttl_ms" in l:
-                    db_sets["hui.lease.ttl_ms"] = str(l["ttl_ms"])
-                if "renew_interval_seconds" in l:
-                    db_sets["hui.lease.renew_interval_seconds"] = str(l["renew_interval_seconds"])
-                if "reuse_active" in l:
-                    db_sets["hui.lease.reuse_active"] = str(l["reuse_active"])
-            if "discovery" in data and isinstance(data["discovery"], dict):
-                d = data["discovery"]
-                if "ttl_seconds" in d:
-                    db_sets["hui.discovery.ttl_seconds"] = str(d["ttl_seconds"])
-            if "capability" in data and isinstance(data["capability"], dict):
-                c = data["capability"]
-                if "token_ttl_seconds" in c:
-                    db_sets["hui.capability.token_ttl_seconds"] = str(c["token_ttl_seconds"])
-            if "lung" in data and isinstance(data["lung"], dict):
-                for k, v in data["lung"].items():
-                    db_sets[f"hui.lung.{k}"] = str(v)
-            if "holds" in data and isinstance(data["holds"], dict):
-                for hold_name, hold_cfg in data["holds"].items():
-                    if isinstance(hold_cfg, dict):
-                        if "valves" in hold_cfg:
-                            valves_val = hold_cfg["valves"]
-                            if isinstance(valves_val, list):
-                                valves_val = ",".join(str(x) for x in valves_val)
-                            db_sets[f"hui.hold.{hold_name}.valves_on"] = str(valves_val)
-                        if "pump_pct" in hold_cfg:
-                            db_sets[f"hui.hold.{hold_name}.pump_pct"] = str(hold_cfg["pump_pct"])
-            return db_sets
-    except Exception:
+            row = conn.execute(
+                text("SELECT data FROM config_sections WHERE section = 'hardware-hui-config'")
+            ).fetchone()
+            return _db_sets_from_payload(row[0] if row else None)
+    except Exception as exc:
+        logger.warning(
+            "HUI config overlay unavailable for %s: %s", _redact_db_url(db_url), exc
+        )
         return {}
 
 

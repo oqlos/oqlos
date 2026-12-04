@@ -148,6 +148,48 @@ def test_timing_and_lease_config_from_sets():
     assert cfg["capability_token_ttl_seconds"] == 7200
 
 
+def test_db_overlay_without_driver_warns_instead_of_silently_dropping(
+    monkeypatch, caplog
+) -> None:
+    """A missing database driver must not silently strip every override."""
+    import logging
+
+    monkeypatch.delenv("CONFIG_DATABASE_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://operator:secret@127.0.0.1:1/rig")
+    clear_oql_hui_profiles_cache()
+    from oqlos.hardware.hui_profiles_oql import _load_sets_from_db
+
+    with caplog.at_level(logging.WARNING):
+        assert _load_sets_from_db() == {}
+
+    assert any("HUI config overlay" in record.getMessage() for record in caplog.records)
+    # Credentials from the URL never reach the log.
+    assert "secret" not in caplog.text
+
+
+def test_sqlite_overlay_is_read_without_sqlalchemy(tmp_path: Path, monkeypatch) -> None:
+    """The stdlib fallback keeps the overlay working where SQLAlchemy is absent."""
+    import json
+    import sqlite3
+
+    db_file = tmp_path / "overlay.db"
+    conn = sqlite3.connect(str(db_file))
+    conn.execute("CREATE TABLE config_sections (section TEXT PRIMARY KEY, data TEXT, updated_at TEXT)")
+    conn.execute(
+        "INSERT INTO config_sections VALUES ('hardware-hui-config', ?, '2026-12-04T00:00:00Z')",
+        (json.dumps({"timing": {"min_hold_ms": 7}}),),
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.delenv("CONFIG_DATABASE_URL", raising=False)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file}")
+    clear_oql_hui_profiles_cache()
+    from oqlos.hardware.hui_profiles_oql import load_oql_hui_timing_config
+
+    assert load_oql_hui_timing_config()["min_hold_ms"] == 7
+
+
 def test_oql_profiles_load_from_db_overlay(tmp_path: Path, monkeypatch) -> None:
     import json
     import sqlite3
