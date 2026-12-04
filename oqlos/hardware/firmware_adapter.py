@@ -343,15 +343,26 @@ class FirmwareAdapter:
             return 0.0
 
     def read_all_sensors(self) -> dict[str, float]:
-        """Read all known sensor values."""
+        """Read all known sensor values.
+
+        Several alias keys address the same peripheral (``_SENSOR_MAP`` has five
+        names for ``nc-sensor``), so each peripheral is read once and the value
+        is shared. A poll used to issue ten HTTP requests for three channels,
+        which is slow enough to miss a short ``WAIT_UNTIL`` interval.
+        """
         result: dict[str, float] = {}
+        values_by_peripheral: dict[str, float] = {}
+        failed_peripherals: set[str] = set()
         for cql_name, pid in _SENSOR_MAP.items():
-            try:
-                r = self._get_client().get(f"/api/v1/hardware/sensor/{pid}")
-                r.raise_for_status()
-                result[cql_name] = _sensor_value(_response_mapping(r), "value")
-            except FIRMWARE_OPERATION_ERRORS:
-                result[cql_name] = 0.0
+            if pid not in values_by_peripheral and pid not in failed_peripherals:
+                try:
+                    r = self._get_client().get(f"/api/v1/hardware/sensor/{pid}")
+                    r.raise_for_status()
+                    values_by_peripheral[pid] = _sensor_value(_response_mapping(r), "value")
+                except FIRMWARE_OPERATION_ERRORS:
+                    failed_peripherals.add(pid)
+                    values_by_peripheral[pid] = 0.0
+            result[cql_name] = values_by_peripheral[pid]
         return result
 
     def expand_sensor_aliases(self, readings: dict[str, float]) -> dict[str, float]:
