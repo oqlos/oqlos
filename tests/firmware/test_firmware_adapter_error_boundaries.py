@@ -84,6 +84,35 @@ def test_read_all_sensors_degrades_only_expected_payload_failures() -> None:
     assert set(_adapter(Client()).read_all_sensors().values()) == {0.0}
 
 
+def test_read_all_sensors_reads_each_peripheral_once() -> None:
+    """Ten alias keys must not turn into ten HTTP round trips per poll."""
+    requested: list[str] = []
+
+    class Client:
+        def get(self, path: str) -> _Response:
+            requested.append(path)
+            return _Response({"value": 1.0})
+
+    readings = _adapter(Client()).read_all_sensors()
+
+    assert len(requested) == len(set(requested)) == 3
+    assert readings["AI01"] == readings["ciśnienie-nc"] == 1.0
+
+
+def test_read_all_sensors_reuses_a_failed_peripheral() -> None:
+    requested: list[str] = []
+
+    class Client:
+        def get(self, path: str) -> _Response:
+            requested.append(path)
+            raise httpx.ConnectError("StackNet unreachable")
+
+    readings = _adapter(Client()).read_all_sensors()
+
+    assert len(requested) == 3
+    assert set(readings.values()) == {0.0}
+
+
 def test_dispatch_returns_catalogued_sanitized_failure(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
