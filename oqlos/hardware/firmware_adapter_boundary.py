@@ -53,6 +53,19 @@ def sensor_value(payload: dict[str, Any], key: str) -> float:
         raise FirmwarePayloadError("invalid firmware sensor value") from exc
 
 
+def sensor_value_or_none(payload: dict[str, Any], key: str) -> float | None:
+    """Read a sensor value and keep "missing" distinguishable from a real zero."""
+    if key not in payload:
+        return None
+    value = payload.get(key)
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise FirmwarePayloadError("invalid firmware sensor value") from exc
+
+
 def firmware_failure(reason: str) -> dict[str, Any]:
     """Return the stable internal envelope consumed by the legacy OQL executor."""
     return {

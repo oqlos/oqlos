@@ -24,6 +24,7 @@ from oqlos.config import get_settings
 from oqlos.hardware.firmware_adapter_boundary import (
     FIRMWARE_OPERATION_ERRORS,
     HTTP_STATUS_ERRORS as _HTTP_STATUS_ERRORS,
+    FirmwareAdapterError,
     FirmwareDependencyError,
     FirmwareRejectedError,
     extract_failure_message as _extract_failure_message,
@@ -31,6 +32,7 @@ from oqlos.hardware.firmware_adapter_boundary import (
     parse_numeric as _parse_numeric,
     response_mapping as _response_mapping,
     sensor_value as _sensor_value,
+    sensor_value_or_none as _sensor_value_or_none,
 )
 from oqlos.hardware.tic249_units import TIC249_DEFAULT_TARGET_VELOCITY
 
@@ -327,7 +329,13 @@ class FirmwareAdapter:
         return _response_mapping(r)
 
     def read_sensor(self, sensor_name: str) -> float:
-        """Read a sensor value by OQL name (AI01, AI02, etc.)."""
+        """Read a sensor value by OQL name (AI01, AI02, etc.).
+
+        Raises :class:`FirmwareAdapterError` when the sensor cannot be read.
+        Returning ``0.0`` made an unreachable channel look like a real zero
+        reading, so a threshold could be evaluated on a value that never came
+        from the hardware.
+        """
         pid = _SENSOR_MAP.get(sensor_name, sensor_name.lower())
         try:
             r = self._get_client().get(f"/api/v1/hardware/sensor/{pid}")
@@ -340,8 +348,10 @@ class FirmwareAdapter:
             if isinstance(peripherals, dict):
                 p = peripherals.get(pid, {})
                 if isinstance(p, dict):
-                    return _sensor_value(p, "currentValue")
-            return 0.0
+                    value = _sensor_value_or_none(p, "currentValue")
+                    if value is not None:
+                        return value
+        raise FirmwareAdapterError(f"sensor '{sensor_name}' is unreadable")
 
     def read_all_sensors(self) -> dict[str, float]:
         """Read all known sensor values.
@@ -501,7 +511,12 @@ class FirmwareAdapter:
 
         # Sensor reading
         if method_lower in {"read", "zmierz", "sprawdź", "sprawdz", "odczytaj"}:
-            val = self.read_sensor(peripheral_target)
+            try:
+                val = self.read_sensor(peripheral_target)
+            except FIRMWARE_OPERATION_ERRORS:
+                failure = _firmware_failure("sensor_unreadable")
+                failure["sensor"] = str(target)
+                return failure
             return {"ok": True, "detail": f"{target} = {val}", "data": {"value": val}}
 
         # Type-specific dispatch
