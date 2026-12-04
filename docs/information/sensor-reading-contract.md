@@ -3,7 +3,7 @@
   "schema": "wellmanifest.docs/document/v1",
   "id": "sensor-reading-contract",
   "kind": "information",
-  "version": 1,
+  "version": 2,
   "title": "Kontrakt odczytu czujników (ADC)",
   "status": "implemented",
   "owner": "oqlos/oqlos",
@@ -104,10 +104,16 @@ P[mbar] = (V_aiNN − zero) × scale + offset
 
 | element | miejsce |
 | --- | --- |
-| właściciel | `oql-scenario/layers/hardware/stacknet-runtime.oql` → `runtime.stacknet.sensor.aiNN.{channel,unit,zero,scale,offset}` |
-| lustro HUI/OQL | `oql-scenario/layers/hardware/stacknet.oql` → `ALIAS 'aiNN' … ZERO_POINT/SCALE/OFFSET` |
-| niezmiennik (CI) | `oql-scenario/tests/test_stacknet_calibration.py` — po **wszystkich** `ALIAS … KIND 'sensor'` |
+| właściciel (jeden) | `oql-scenario/layers/hardware/stacknet-runtime.oql` → `runtime.stacknet.sensor.aiNN.{channel,unit,zero,scale,offset}` |
+| okablowanie | `oql-scenario/layers/hardware/stacknet.oql` → `ALIAS 'aiNN' … USING/TARGET/KIND/OUTPUT_UNIT` (**bez** `ZERO_POINT`/`SCALE`/`OFFSET`) |
+| niezmiennik (CI) | `oql-scenario/tests/test_stacknet_calibration.py` — po **wszystkich** `ALIAS … KIND 'sensor'`: ALIAS nie deklaruje kalibracji, a blok runtime jest kompletny i sensowny numerycznie |
 | zerowanie | `POST /api/v3/hardware/sensors/zero` — wszystkie obecne kanały, jedna rewizja, odrzuca `absent`/`saturated` |
+
+Kalibracja ma **jednego właściciela**. `stacknet.oql` opisuje tylko, który pin
+zasila który kanał i w jakiej jednostce; nie powtarza `zero`/`scale`. Powtórzona
+kopia była martwa (żaden runtime jej nie czytał), a jej rozjazd z prawdziwą
+wartością dał +89 mbar w spoczynku — dlatego zamiast synchronizować dwie kopie
+usunięto drugą (oqlos/oql-scenario#29).
 
 `zero` = napięcie zmierzone przy 0 mbar (atmosfera). Rozdzielczość: 1 LSB =
 62.5 µV × dzielnik 6.1 × 34 mbar/V ≈ **0.013 mbar**, czyli 10 mbar ≈ 770 zliczeń.
@@ -149,9 +155,10 @@ musi skoczyć o ~770 zliczeń. Brak ruchu = przewód, port PaHUB albo czujnik.
   na czas jednego pollu (świadome użycie ostatniej wartości nie jest wspierane).
 - Reguła „jeden kontroler na węzeł StackNet" nie jest wymuszana w kodzie — to
   nadal wymóg operacyjny.
-- Specyfikacja driftu (`ssot/maskservice-rig-drift.json`) nie umie zaadresować
-  atrybutu `ALIAS … ZERO_POINT`, więc rozjazd kalibracji wykrywa test, a nie
-  `monag drift` (oqlos/oql-scenario#29).
+- Specyfikacja driftu (`ssot/maskservice-rig-drift.json`) nie musi już adresować
+  `ALIAS … ZERO_POINT` — atrybut nie istnieje, a próba jego przywrócenia wywala
+  `test_stacknet_calibration.py` (oqlos/oql-scenario#29). `monag drift` nadal nie
+  porównuje wartości `zero` z napięciem spoczynku; to robi `sensors/zero`.
 - Pomiary w sekcji 4/6 pochodzą z jednego riga (PaHUB2 + ADS1110, dzielnik 6.1);
   inny sprzęt wymaga własnego `scale`/`zero`.
 - Dokumenty w tym repozytorium podlegają standardowi Docs: plik musi leżeć w
