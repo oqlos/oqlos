@@ -2,6 +2,10 @@
 
 ## Spis treści
 
+- **[Kontrakt odczytu czujników (ADC)](information/sensor-reading-contract.md)**
+  — jedno wejście = wiele nazw (`AI01` = `PI1` = `v1`), koszt odświeżenia,
+  semantyka błędów („brak wartości" ≠ `0.0`), kalibracja `zero`/`scale` i jej
+  niezmiennik, komendy weryfikacji na rigu, checklista „wartość się nie zmienia".
 - **[Sterowanie sprzętem przez OQL-over-MQTT + Panel testowy](HARDWARE_CONTROL_OQL_MQTT.md)**
   — architektura controller/agent/broker, uruchomienie, panel `/panel`, API `/api/v1/oql/*`,
   pełna lista verbów `manage` (w tym `usb-list`, `pi-diagnostics`, `usb-reset`), wdrożenie, troubleshooting.
