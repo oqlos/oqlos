@@ -432,6 +432,153 @@ def exec_action_wait_until(interp: "OqlInterpreter", act: OqlAction) -> "StepSta
         _wait_until_sleep(min(every_s, remaining))
 
 
+def _set_lp_pump(interp: "OqlInterpreter", power_pct: float) -> None:
+    val = "0" if power_pct <= 0 else f"{int(round(power_pct))}%"
+    res = interp._exec_set_peripheral(OqlAction(kind="set", target="PUMP", args=val), val)
+    if res is not None:
+        raise RuntimeError(f"PUMP command failed ({val})")
+    interp.vars.set("PUMP", val)
+
+
+def _set_lp_valve(interp: "OqlInterpreter", valve_id: str, state: bool) -> None:
+    val = "1" if state else "0"
+    res = interp._exec_set_peripheral(OqlAction(kind="set", target=valve_id, args=val), val)
+    if res is not None:
+        raise RuntimeError(f"Valve command failed ({valve_id}={val})")
+    interp.vars.set(valve_id, state)
+
+
+def _read_pressure_value(interp: "OqlInterpreter", sensor: str, label: str) -> float | None:
+    val, _, refresh_error = _read_fresh_sensor(interp, sensor, label)
+    if refresh_error:
+        raise RuntimeError(f"{label} sensor read failed: {refresh_error}")
+    return val
+
+
+def _pressure_max_power_pct(interp: "OqlInterpreter") -> float:
+    raw = interp.vars.get("runtime.stacknet.pump.max_power_pct")
+    if raw is None:
+        return 100.0
+    parsed = interp._coerce_float(raw)
+    if parsed is None or parsed <= 0:
+        return 100.0
+    return min(100.0, float(parsed))
+
+
+def exec_action_calibrate_pressure(interp: "OqlInterpreter", act: OqlAction) -> "StepStatus":
+    """CALIBRATE_PRESSURE: characterize LP pump + bleed valves with the mounted mask."""
+    from oqlos.core.base import StepStatus
+    from oqlos.core.pressure_control import PressureCalibration, calibrate_pressure_channel
+
+    sensor = str(act.target or "").strip()
+    unit, lmin_raw, lmax_raw, every_raw, timeout_raw = (str(act.args or "").split("|") + [""] * 5)[:5]
+    unit = unit or "mbar"
+    limit_min, limit_max = float(lmin_raw), float(lmax_raw)
+    every_s, timeout_s = int(every_raw) / 1000.0, int(timeout_raw) / 1000.0
+    label = f"CALIBRATE_PRESSURE [{sensor}] ({unit})"
+
+    cals = getattr(interp, "_pressure_calibrations", None)
+    if cals is None:
+        cals = {}
+        setattr(interp, "_pressure_calibrations", cals)
+
+    if interp.mode != "execute" or interp._skip_waits:
+        cal = PressureCalibration(unit=unit, calibrated=True)
+        cals[sensor] = cal
+        interp.vars.set(f"{sensor}.calibration", cal.to_dict())
+        interp.out.step("    🧪", f"{label} → calibrated (simulated)")
+        return StepStatus.PASSED
+
+    try:
+        cal = calibrate_pressure_channel(
+            sensor=sensor,
+            unit=unit,
+            limit_min=limit_min,
+            limit_max=limit_max,
+            every_s=every_s,
+            timeout_s=timeout_s,
+            read=lambda: _read_pressure_value(interp, sensor, label),
+            sleep=_wait_until_sleep,
+            set_pump=lambda power: _set_lp_pump(interp, power),
+            set_valve=lambda valve_id, state: _set_lp_valve(interp, valve_id, state),
+            max_power_pct=_pressure_max_power_pct(interp),
+        )
+    except Exception as exc:  # noqa: BLE001
+        message = str(exc)
+        interp.errors.append(message)
+        interp.out.error(message)
+        return StepStatus.FAILED
+
+    cals[sensor] = cal
+    interp.vars.set(f"{sensor}.calibration", cal.to_dict())
+    interp.out.step(
+        "    ✅",
+        f"{label}: vac={cal.vacuum_gain_per_pct:.4f}, bleed={cal.bleed_decay_rate:.3f}, "
+        f"pos={cal.pressurize_gain_per_pct:.4f} {unit}/(%·s)",
+    )
+    return StepStatus.PASSED
+
+
+def exec_action_pressure(interp: "OqlInterpreter", act: OqlAction) -> "StepStatus":
+    """PRESSURE: closed-loop adaptive regulation of LP pressure to ``target ± tolerance``."""
+    from oqlos.core.base import StepStatus
+    from oqlos.core.pressure_control import control_pressure_to_target
+
+    sensor = str(act.target or "").strip()
+    t_raw, tol_raw, unit, lmin_raw, lmax_raw, every_raw, timeout_raw = (
+        str(act.args or "").split("|") + [""] * 7
+    )[:7]
+    target, tolerance = float(t_raw), float(tol_raw)
+    unit = unit or "mbar"
+    limit_min, limit_max = float(lmin_raw), float(lmax_raw)
+    every_s, timeout_s = int(every_raw) / 1000.0, int(timeout_raw) / 1000.0
+    label = f"PRESSURE [{sensor}] → {target:g} ± {tolerance:g} {unit}"
+
+    cals = getattr(interp, "_pressure_calibrations", None)
+    if cals is None:
+        cals = {}
+        setattr(interp, "_pressure_calibrations", cals)
+
+    if interp.mode != "execute" or interp._skip_waits:
+        interp.sensor_values[sensor] = target
+        interp.vars.set(sensor, target)
+        interp.out.step("    🎯", f"{label} (simulated)")
+        return StepStatus.PASSED
+
+    try:
+        outcome = control_pressure_to_target(
+            sensor=sensor,
+            target=target,
+            tolerance=tolerance,
+            unit=unit,
+            limit_min=limit_min,
+            limit_max=limit_max,
+            every_s=every_s,
+            timeout_s=timeout_s,
+            calibration=cals.get(sensor),
+            read=lambda: _read_pressure_value(interp, sensor, label),
+            sleep=_wait_until_sleep,
+            set_pump=lambda power: _set_lp_pump(interp, power),
+            set_valve=lambda valve_id, state: _set_lp_valve(interp, valve_id, state),
+            max_power_pct=_pressure_max_power_pct(interp),
+        )
+    except Exception as exc:  # noqa: BLE001
+        message = str(exc)
+        interp.errors.append(message)
+        interp.out.error(message)
+        return StepStatus.FAILED
+
+    value = float(outcome["value"])
+    cals[sensor] = outcome["calibration"]
+    interp.sensor_values[sensor] = value
+    interp.vars.set(sensor, value)
+    interp.out.step(
+        "    ✅",
+        f"{label}: {sensor}={value:.3g} {unit} po {outcome['elapsed_s']}s ({outcome['polls']} odczyt.)",
+    )
+    return StepStatus.PASSED
+
+
 def _do_sleep(interp: "OqlInterpreter", secs: float, label: str) -> None:
     """Perform sleep operation."""
     import asyncio
@@ -1125,6 +1272,8 @@ ACTION_HANDLERS = {
     "wait": exec_action_wait,
     "wait_until": exec_action_wait_until,
     "if_delta_in": exec_action_if_delta_in,
+    "calibrate_pressure": exec_action_calibrate_pressure,
+    "pressure": exec_action_pressure,
     "min": exec_action_min_max,
     "max": exec_action_min_max,
     "val": exec_action_val,
