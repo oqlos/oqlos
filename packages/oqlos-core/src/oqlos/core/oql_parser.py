@@ -710,6 +710,97 @@ def parse_WAIT_UNTIL(tokens: list[str], ln: int, raw: str) -> OqlCmd:
     return OqlCmd("WAIT_UNTIL", args, ln, raw)
 
 
+_IF_DELTA_IN_DEFAULT_EVERY_MS = 500
+_IF_DELTA_IN_SHAPE = "'param' '<|>|<=|>=' 'próg [unit]' 'czas' [EVERY 'interwał']"
+_IF_DELTA_IN_OPS = {"<", "<=", ">", ">="}
+
+
+def _if_delta_in_duration(keyword: str, tokens: list[str], ln: int) -> int:
+    if len(tokens) != 1:
+        raise ValueError(
+            f"IF_DELTA_IN … {keyword} wymaga dokładnie jednego czasu, np. {keyword} '500 ms' (linia {ln})"
+        )
+    try:
+        ms = duration_to_ms(tokens[0])
+    except (ValueError, KeyError) as exc:
+        raise ValueError(f"IF_DELTA_IN … {keyword}: {exc} (linia {ln})") from exc
+    if ms <= 0:
+        raise ValueError(
+            f"IF_DELTA_IN … {keyword} wymaga dodatniego czasu, nie {tokens[0]!r} (linia {ln})"
+        )
+    return ms
+
+
+def parse_IF_DELTA_IN(tokens: list[str], ln: int, raw: str) -> OqlCmd:
+    """``IF_DELTA_IN '<param>' '<|>|<=|>=' '<próg [unit]>' '<czas>' [EVERY '<interwał>']``.
+
+    Kryterium ``TEST_STEP:``: bada bezwzględną zmianę ``|p(t) - p0|`` w zadanym oknie
+    czasu i zapisuje wynik logiczny (``True``/``False``) dla ``VAL '<param>' 'bool'``.
+    Parytet z ``@semcod/oqlts`` ``parseIF_DELTA_IN``.
+    """
+    _require(tokens, 4, "IF_DELTA_IN", ln, _IF_DELTA_IN_SHAPE)
+    upper = [str(token).upper() for token in tokens]
+    every_idx = next((idx for idx, token in enumerate(upper) if idx > 0 and token == "EVERY"), -1)
+    core = tokens[:every_idx] if every_idx >= 0 else tokens
+    if len(core) != 4:
+        raise ValueError(f"IF_DELTA_IN wymaga: {_IF_DELTA_IN_SHAPE} (linia {ln})")
+
+    sensor = str(core[0]).strip()
+    if not sensor:
+        raise ValueError(f"IF_DELTA_IN wymaga niepustej nazwy sensora (linia {ln})")
+
+    op = str(core[1]).strip().replace("≤", "<=").replace("≥", ">=")
+    if op not in _IF_DELTA_IN_OPS:
+        raise ValueError(
+            f"IF_DELTA_IN wymaga operatora <, <=, > lub >=, nie {core[1]!r} (linia {ln})"
+        )
+
+    match = DELTA_RE.match(str(core[2]).strip())
+    if not match:
+        raise ValueError(
+            f"IF_DELTA_IN wymaga dodatniego progu zmiany, np. '1.0 mbar', nie {core[2]!r} (linia {ln})"
+        )
+    threshold = to_num(match.group(1))
+    if float(threshold) <= 0:
+        raise ValueError(
+            f"IF_DELTA_IN wymaga dodatniego progu zmiany, nie {core[2]!r} (linia {ln})"
+        )
+    unit = match.group(2).strip() or None
+
+    try:
+        window_ms = duration_to_ms(core[3])
+    except (ValueError, KeyError) as exc:
+        raise ValueError(f"IF_DELTA_IN: {exc} (linia {ln})") from exc
+    if window_ms <= 0:
+        raise ValueError(
+            f"IF_DELTA_IN wymaga dodatniego czasu obserwacji, nie {core[3]!r} (linia {ln})"
+        )
+
+    if every_idx >= 0:
+        every_ms = _if_delta_in_duration("EVERY", tokens[every_idx + 1 :], ln)
+    else:
+        every_ms = min(_IF_DELTA_IN_DEFAULT_EVERY_MS, window_ms)
+    if every_ms > window_ms:
+        raise ValueError(
+            f"IF_DELTA_IN: EVERY nie może być dłuższy niż czas obserwacji (linia {ln})"
+        )
+
+    return OqlCmd(
+        "IF_DELTA_IN",
+        {
+            "sensor": sensor,
+            "operator": op,
+            "threshold": threshold,
+            "unit": unit,
+            "window_ms": window_ms,
+            "window_s": window_ms / 1000.0,
+            "every_ms": every_ms,
+        },
+        ln,
+        raw,
+    )
+
+
 _TASK_FIELDS = {"TITLE", "VAL", "PASS", "FAIL"}
 
 
@@ -881,6 +972,7 @@ DISPATCHERS = {
     "FUNC":    parse_FUNC_CALL,
     "REPEAT":  parse_REPEAT,
     "IF_DELTA": parse_IF_DELTA,
+    "IF_DELTA_IN": parse_IF_DELTA_IN,
     "VAL":     parse_VAL,
     "ELSE":    parse_ELSE,
     "GOTO":    parse_GOTO,
@@ -1102,7 +1194,7 @@ def _handle_modifier_cmd(
     if not current.cmds:
         return False
     last_cmd = current.cmds[-1]
-    if last_cmd.cmd in {"CHECK", "IF_DELTA"}:
+    if last_cmd.cmd in {"CHECK", "IF_DELTA", "IF_DELTA_IN"}:
         tokens = tokenize(rest)
         message = " ".join(tokens)
         key = "correct_msg" if cmd == "CORRECT" else "error_msg"
@@ -1240,6 +1332,8 @@ def _constraint_numbers(cmd: OqlCmd) -> list[float]:
         keys = ("min", "max")
     elif cmd.cmd in {"MIN", "MAX"}:
         keys = ("value",)
+    elif cmd.cmd == "IF_DELTA_IN":
+        keys = ("threshold",)
     elif cmd.cmd == "IF":
         keys = ("value", "or_value")
     values: list[float] = []
@@ -1263,9 +1357,9 @@ def _validate_semantics(doc: OqlDoc) -> None:
 
 def _validate_v6_roles(doc: OqlDoc) -> None:
     expectation_cmds = {
-        "MIN", "MAX", "RANGE", "CHECK", "IF", "IF_DELTA", "PASS", "FAIL"
+        "MIN", "MAX", "RANGE", "CHECK", "IF", "IF_DELTA", "IF_DELTA_IN", "PASS", "FAIL"
     }
-    criterion_cmds = {"MIN", "MAX", "RANGE", "CHECK", "IF", "IF_DELTA"}
+    criterion_cmds = {"MIN", "MAX", "RANGE", "CHECK", "IF", "IF_DELTA", "IF_DELTA_IN"}
     observation_cmds = {"VAL", "GET"}
     for block in doc.goals():
         _validate_v6_block(

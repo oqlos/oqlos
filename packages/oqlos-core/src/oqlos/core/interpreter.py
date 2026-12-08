@@ -225,6 +225,7 @@ class OqlInterpreter(BaseInterpreter):
         # deklaracje przeciekałyby między celami.
         self._oql_thresholds: dict[str, dict] = {}
         self._oql_thresholds_evaluated: set[str] = set()
+        self._oql_delta_results: dict[str, bool] = {}
 
         for step in goal.steps:
             result = self._execute_step(step, goal)
