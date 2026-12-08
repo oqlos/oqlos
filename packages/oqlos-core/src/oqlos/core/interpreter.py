@@ -61,6 +61,7 @@ class OqlInterpreter(BaseInterpreter):
         self._goal_skipped = False  # Track if current goal execution should be skipped (flat IF)
         self._loop_break = False  # Track REPEAT STOP inside loop bodies
         self._yaml_output = yaml_output
+        self._pressure_calibrations: dict[str, Any] = {}
 
         # Initialize specialized components
         self._normalizer = ValueNormalizer(self.vars)

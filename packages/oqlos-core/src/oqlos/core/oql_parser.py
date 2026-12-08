@@ -801,6 +801,233 @@ def parse_IF_DELTA_IN(tokens: list[str], ln: int, raw: str) -> OqlCmd:
     )
 
 
+_PRESSURE_UNITS: dict[str, tuple[str, float]] = {
+    "pa": ("Pa", 0.01),
+    "hpa": ("hPa", 1.0),
+    "mbar": ("mbar", 1.0),
+    "kpa": ("kPa", 10.0),
+    "bar": ("bar", 1000.0),
+}
+_PRESSURE_DEFAULT_EVERY_MS = 200
+_PRESSURE_DEFAULT_TIMEOUT_MS = 20_000
+_CALIBRATE_PRESSURE_DEFAULT_TIMEOUT_MS = 30_000
+_PRESSURE_DEFAULT_TOLERANCE_MBAR = 0.3
+_PRESSURE_DEFAULT_LIMIT_MIN_MBAR = -25.0
+_PRESSURE_DEFAULT_LIMIT_MAX_MBAR = 25.0
+_PRESSURE_NUM_UNIT_RE = re.compile(r"^\s*([+-]?\d+(?:[.,]\d+)?)\s*([A-Za-z%°/]*)\s*$")
+_CALIBRATE_PRESSURE_SHAPE = "'sensor' [TIMEOUT '<czas>'] [EVERY '<czas>'] [LIMIT '<min [unit]>' .. '<max [unit]>']"
+_PRESSURE_SHAPE = "'sensor' '<cel [unit]>' [TOLERANCE '<tol [unit]>'] [TIMEOUT '<czas>'] [EVERY '<czas>'] [LIMIT '<min [unit]>' .. '<max [unit]>']"
+
+
+def _clean_pressure_num(value: float) -> float | int:
+    rounded = round(float(value), 9)
+    return int(rounded) if rounded == int(rounded) else rounded
+
+
+def _canon_pressure_unit(raw_unit: str | None, cmd_name: str, ln: int) -> str | None:
+    if raw_unit is None:
+        return None
+    text = str(raw_unit).strip()
+    if not text:
+        return None
+    entry = _PRESSURE_UNITS.get(text.lower())
+    if entry is None:
+        raise ValueError(
+            f"{cmd_name}: nieobsługiwana jednostka ciśnienia {text!r} "
+            f"(dozwolone: mbar, hPa, Pa, kPa, bar, linia {ln})"
+        )
+    return entry[0]
+
+
+def _convert_pressure_value(value: float, from_unit: str, to_unit: str) -> float | int:
+    src = _PRESSURE_UNITS[from_unit.lower()][1]
+    dst = _PRESSURE_UNITS[to_unit.lower()][1]
+    return _clean_pressure_num(float(value) * src / dst)
+
+
+def _split_pressure_quantity(raw_token: str, cmd_name: str, ln: int) -> tuple[float | int, str | None]:
+    match = _PRESSURE_NUM_UNIT_RE.match(str(raw_token or ""))
+    if not match:
+        raise ValueError(f"{cmd_name}: oczekiwano wartości ciśnienia z jednostką, nie {raw_token!r} (linia {ln})")
+    num = to_num(match.group(1))
+    unit = _canon_pressure_unit(match.group(2) or None, cmd_name, ln)
+    return num, unit
+
+
+def _consume_pressure_value(tokens: list[str], idx: int, cmd_name: str, ln: int) -> tuple[float | int, str | None, int]:
+    if idx >= len(tokens):
+        raise ValueError(f"{cmd_name}: brak wartości liczbowej (linia {ln})")
+    value, unit = _split_pressure_quantity(tokens[idx], cmd_name, ln)
+    if unit is None and idx + 1 < len(tokens) and tokens[idx + 1].strip().lower() in _PRESSURE_UNITS:
+        unit = _PRESSURE_UNITS[tokens[idx + 1].strip().lower()][0]
+        return value, unit, idx + 2
+    return value, unit, idx + 1
+
+
+def _parse_pressure_duration(tokens: list[str], idx: int, cmd_name: str, kw: str, ln: int) -> tuple[int, int]:
+    if idx >= len(tokens):
+        raise ValueError(f"{cmd_name} … {kw} wymaga czasu, np. {kw} '200 ms' (linia {ln})")
+    try:
+        ms = duration_to_ms(tokens[idx])
+    except (ValueError, KeyError) as exc:
+        raise ValueError(f"{cmd_name} … {kw}: {exc} (linia {ln})") from exc
+    if ms <= 0:
+        raise ValueError(f"{cmd_name} … {kw} wymaga dodatniego czasu, nie {tokens[idx]!r} (linia {ln})")
+    return ms, idx + 1
+
+
+def _parse_pressure_limit(
+    tokens: list[str], idx: int, cmd_name: str, ln: int,
+) -> tuple[tuple[float | int, str | None, float | int, str | None], int]:
+    lo_val, lo_unit, after_lo = _consume_pressure_value(tokens, idx, f"{cmd_name} LIMIT", ln)
+    if after_lo >= len(tokens) or tokens[after_lo] != "..":
+        raise ValueError(f"{cmd_name} … LIMIT wymaga '..' między granicami (linia {ln})")
+    hi_val, hi_unit, after_hi = _consume_pressure_value(tokens, after_lo + 1, f"{cmd_name} LIMIT", ln)
+    return (lo_val, lo_unit, hi_val, hi_unit), after_hi
+
+
+def _parse_pressure_clauses(
+    tokens: list[str], start: int, cmd_name: str, ln: int, allowed: set[str],
+) -> tuple[dict[str, object], int | None, int | None, tuple[float | int, str | None, float | int, str | None] | None]:
+    seen: set[str] = set()
+    tolerance_spec: dict[str, object] | None = None
+    timeout_ms: int | None = None
+    every_ms: int | None = None
+    limit_spec = None
+    idx = start
+    while idx < len(tokens):
+        kw = str(tokens[idx]).upper()
+        if kw not in allowed:
+            raise ValueError(f"{cmd_name}: nieoczekiwany argument {tokens[idx]!r} (linia {ln})")
+        if kw in seen:
+            raise ValueError(f"{cmd_name}: zduplikowana klauzula {kw} (linia {ln})")
+        seen.add(kw)
+        idx += 1
+        if kw == "TOLERANCE":
+            val, unit, idx = _consume_pressure_value(tokens, idx, f"{cmd_name} TOLERANCE", ln)
+            if float(val) <= 0:
+                raise ValueError(f"{cmd_name}: TOLERANCE musi być dodatnia (linia {ln})")
+            tolerance_spec = {"value": val, "unit": unit}
+        elif kw == "TIMEOUT":
+            timeout_ms, idx = _parse_pressure_duration(tokens, idx, cmd_name, "TIMEOUT", ln)
+        elif kw == "EVERY":
+            every_ms, idx = _parse_pressure_duration(tokens, idx, cmd_name, "EVERY", ln)
+        elif kw == "LIMIT":
+            limit_spec, idx = _parse_pressure_limit(tokens, idx, cmd_name, ln)
+    return tolerance_spec or {}, timeout_ms, every_ms, limit_spec
+
+
+def parse_CALIBRATE_PRESSURE(tokens: list[str], ln: int, raw: str) -> OqlCmd:
+    """``CALIBRATE_PRESSURE '<sensor>' [TIMEOUT '<czas>'] [EVERY '<czas>'] [LIMIT '<min>' .. '<max>']``.
+
+    Kalibracja charakterystyki pneumatycznej toru LP z założoną maską.
+    Parytet z ``@semcod/oqlts`` ``parseCALIBRATE_PRESSURE``.
+    """
+    _require(tokens, 1, "CALIBRATE_PRESSURE", ln, _CALIBRATE_PRESSURE_SHAPE)
+    sensor = str(tokens[0]).strip()
+    if not sensor:
+        raise ValueError(f"CALIBRATE_PRESSURE wymaga niepustej nazwy sensora (linia {ln})")
+    _, timeout_ms, every_ms, limit_spec = _parse_pressure_clauses(
+        tokens, 1, "CALIBRATE_PRESSURE", ln, {"TIMEOUT", "EVERY", "LIMIT"},
+    )
+    resolved_timeout = timeout_ms if timeout_ms is not None else _CALIBRATE_PRESSURE_DEFAULT_TIMEOUT_MS
+    resolved_every = every_ms if every_ms is not None else min(_PRESSURE_DEFAULT_EVERY_MS, resolved_timeout)
+    if resolved_every > resolved_timeout:
+        raise ValueError(f"CALIBRATE_PRESSURE: EVERY nie może być dłuższy niż TIMEOUT (linia {ln})")
+
+    if limit_spec is not None:
+        lo_val, lo_unit, hi_val, hi_unit = limit_spec
+        unit = lo_unit or hi_unit or "mbar"
+        limit_min = _convert_pressure_value(float(lo_val), lo_unit or unit, unit)
+        limit_max = _convert_pressure_value(float(hi_val), hi_unit or unit, unit)
+    else:
+        unit = "mbar"
+        limit_min = _clean_pressure_num(_PRESSURE_DEFAULT_LIMIT_MIN_MBAR)
+        limit_max = _clean_pressure_num(_PRESSURE_DEFAULT_LIMIT_MAX_MBAR)
+    if float(limit_min) >= float(limit_max):
+        raise ValueError(f"CALIBRATE_PRESSURE: LIMIT min musi być mniejszy niż max (linia {ln})")
+
+    return OqlCmd(
+        "CALIBRATE_PRESSURE",
+        {
+            "sensor": sensor,
+            "unit": unit,
+            "limit_min": limit_min,
+            "limit_max": limit_max,
+            "every_ms": resolved_every,
+            "timeout_ms": resolved_timeout,
+        },
+        ln,
+        raw,
+    )
+
+
+def parse_PRESSURE(tokens: list[str], ln: int, raw: str) -> OqlCmd:
+    """``PRESSURE '<sensor>' '<cel [unit]>' [TOLERANCE '...'] [TIMEOUT '...'] [EVERY '...'] [LIMIT '<min>' .. '<max>']``.
+
+    Regulacja ciśnienia do wartości zadanej (nadciśnienie, podciśnienie, upust).
+    Parytet z ``@semcod/oqlts`` ``parsePRESSURE``.
+    """
+    _require(tokens, 2, "PRESSURE", ln, _PRESSURE_SHAPE)
+    sensor = str(tokens[0]).strip()
+    if not sensor:
+        raise ValueError(f"PRESSURE wymaga niepustej nazwy sensora (linia {ln})")
+
+    clauses = {"TOLERANCE", "TIMEOUT", "EVERY", "LIMIT"}
+    first_kw = next((i for i in range(1, len(tokens)) if str(tokens[i]).upper() in clauses), len(tokens))
+    target_val, target_unit, consumed_end = _consume_pressure_value(tokens[:first_kw], 1, "PRESSURE", ln)
+    if consumed_end != first_kw:
+        raise ValueError(f"PRESSURE: nieoczekiwany argument {tokens[consumed_end]!r} przed klauzulą (linia {ln})")
+
+    tol_spec, timeout_ms, every_ms, limit_spec = _parse_pressure_clauses(
+        tokens, first_kw, "PRESSURE", ln, clauses,
+    )
+    unit = target_unit or (limit_spec[1] or limit_spec[3] if limit_spec else None) or (tol_spec.get("unit") if tol_spec else None) or "mbar"  # type: ignore[assignment]
+    unit = str(unit)
+    target = _convert_pressure_value(float(target_val), target_unit or unit, unit)
+
+    if tol_spec:
+        tol_unit = str(tol_spec.get("unit") or unit)
+        tolerance = _convert_pressure_value(float(tol_spec["value"]), tol_unit, unit)
+    else:
+        tolerance = _convert_pressure_value(_PRESSURE_DEFAULT_TOLERANCE_MBAR, "mbar", unit)
+
+    resolved_timeout = timeout_ms if timeout_ms is not None else _PRESSURE_DEFAULT_TIMEOUT_MS
+    resolved_every = every_ms if every_ms is not None else min(_PRESSURE_DEFAULT_EVERY_MS, resolved_timeout)
+    if resolved_every > resolved_timeout:
+        raise ValueError(f"PRESSURE: EVERY nie może być dłuższy niż TIMEOUT (linia {ln})")
+
+    if limit_spec is not None:
+        lo_val, lo_unit, hi_val, hi_unit = limit_spec
+        limit_min = _convert_pressure_value(float(lo_val), lo_unit or unit, unit)
+        limit_max = _convert_pressure_value(float(hi_val), hi_unit or unit, unit)
+    else:
+        limit_min = _convert_pressure_value(_PRESSURE_DEFAULT_LIMIT_MIN_MBAR, "mbar", unit)
+        limit_max = _convert_pressure_value(_PRESSURE_DEFAULT_LIMIT_MAX_MBAR, "mbar", unit)
+    if float(limit_min) >= float(limit_max):
+        raise ValueError(f"PRESSURE: LIMIT min musi być mniejszy niż max (linia {ln})")
+    if float(target) < float(limit_min) or float(target) > float(limit_max):
+        raise ValueError(
+            f"PRESSURE: wartość zadana {target} {unit} wykracza poza LIMIT {limit_min}..{limit_max} {unit} (linia {ln})"
+        )
+
+    return OqlCmd(
+        "PRESSURE",
+        {
+            "sensor": sensor,
+            "target": target,
+            "tolerance": tolerance,
+            "unit": unit,
+            "limit_min": limit_min,
+            "limit_max": limit_max,
+            "every_ms": resolved_every,
+            "timeout_ms": resolved_timeout,
+        },
+        ln,
+        raw,
+    )
+
+
 _TASK_FIELDS = {"TITLE", "VAL", "PASS", "FAIL"}
 
 
@@ -973,6 +1200,8 @@ DISPATCHERS = {
     "REPEAT":  parse_REPEAT,
     "IF_DELTA": parse_IF_DELTA,
     "IF_DELTA_IN": parse_IF_DELTA_IN,
+    "CALIBRATE_PRESSURE": parse_CALIBRATE_PRESSURE,
+    "PRESSURE": parse_PRESSURE,
     "VAL":     parse_VAL,
     "ELSE":    parse_ELSE,
     "GOTO":    parse_GOTO,

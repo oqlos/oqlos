@@ -507,6 +507,27 @@ def _lower_if_delta_in(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) -
     return [CqlAction(kind="if_delta_in", target=a["sensor"], args=args, raw=cmd.raw)]
 
 
+def _lower_calibrate_pressure(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) -> "list[CqlAction]":
+    """CALIBRATE_PRESSURE → akcja ``calibrate_pressure``; args = ``unit|limit_min|limit_max|every_ms|timeout_ms``."""
+    a = cmd.args
+    args = "|".join(
+        str(part) for part in (a.get("unit") or "mbar", a["limit_min"], a["limit_max"], a["every_ms"], a["timeout_ms"])
+    )
+    return [CqlAction(kind="calibrate_pressure", target=a["sensor"], args=args, raw=cmd.raw)]
+
+
+def _lower_pressure(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) -> "list[CqlAction]":
+    """PRESSURE → akcja ``pressure``; args = ``target|tolerance|unit|limit_min|limit_max|every_ms|timeout_ms``."""
+    a = cmd.args
+    args = "|".join(
+        str(part) for part in (
+            a["target"], a["tolerance"], a.get("unit") or "mbar",
+            a["limit_min"], a["limit_max"], a["every_ms"], a["timeout_ms"],
+        )
+    )
+    return [CqlAction(kind="pressure", target=a["sensor"], args=args, raw=cmd.raw)]
+
+
 def _lower_pass(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) -> "list[CqlAction]":
     """PASS 'msg' — alias semantyczny CORRECT: komunikat werdyktu pozytywnego.
 
@@ -572,6 +593,8 @@ _CMD_LOWERERS: dict = {
     "CHECK": _lower_check,
     "IF_DELTA": _lower_if_delta,
     "IF_DELTA_IN": _lower_if_delta_in,
+    "CALIBRATE_PRESSURE": _lower_calibrate_pressure,
+    "PRESSURE": _lower_pressure,
     "SAMPLE": _lower_sample,
     "LOG": _lower_log,
     "ERROR": _lower_error_cmd,
