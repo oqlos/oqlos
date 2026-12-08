@@ -498,6 +498,15 @@ def _lower_wait_until(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) ->
     return [CqlAction(kind="wait_until", target=a["sensor"], args=args, raw=cmd.raw)]
 
 
+def _lower_if_delta_in(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) -> "list[CqlAction]":
+    """IF_DELTA_IN → jedna akcja ``if_delta_in``; args = ``operator|threshold|window_ms|every_ms|unit``."""
+    a = cmd.args
+    args = "|".join(
+        str(part) for part in (a["operator"], a["threshold"], a["window_ms"], a["every_ms"], a.get("unit") or "")
+    )
+    return [CqlAction(kind="if_delta_in", target=a["sensor"], args=args, raw=cmd.raw)]
+
+
 def _lower_pass(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) -> "list[CqlAction]":
     """PASS 'msg' — alias semantyczny CORRECT: komunikat werdyktu pozytywnego.
 
@@ -562,6 +571,7 @@ _CMD_LOWERERS: dict = {
     "MAX": _lower_max,
     "CHECK": _lower_check,
     "IF_DELTA": _lower_if_delta,
+    "IF_DELTA_IN": _lower_if_delta_in,
     "SAMPLE": _lower_sample,
     "LOG": _lower_log,
     "ERROR": _lower_error_cmd,

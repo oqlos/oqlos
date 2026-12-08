@@ -250,6 +250,138 @@ def _wait_until_sleep(secs: float) -> None:
     time.sleep(max(secs, 0.0))
 
 
+def _delta_satisfies(abs_delta: float, operator: str, threshold: float) -> bool:
+    if operator == "<":
+        return abs_delta < threshold
+    if operator == "<=":
+        return abs_delta <= threshold
+    if operator == ">":
+        return abs_delta > threshold
+    if operator == ">=":
+        return abs_delta >= threshold
+    raise ValueError(f"Unsupported IF_DELTA_IN operator: {operator!r}")
+
+
+def _read_fresh_sensor(interp: "OqlInterpreter", sensor: str, label: str) -> tuple[float | None, float | None, Any]:
+    try:
+        interp._refresh_sensors_from_firmware()
+    except Exception as exc:  # noqa: BLE001 - reported by caller
+        interp.out.warn(f"Could not refresh sensors during {label}: {exc}")
+    refresh_error = getattr(interp, "sensor_refresh_error", None)
+    reported = interp._coerce_float(interp.sensor_values.get(sensor))
+    value = None if refresh_error else reported
+    return value, reported, refresh_error
+
+
+def exec_action_if_delta_in(interp: "OqlInterpreter", act: OqlAction) -> "StepStatus":
+    """IF_DELTA_IN: observe ``|p(t) - p0|`` over ``window_ms`` with early exit.
+
+    - ``<`` / ``<=`` fail immediately when ``|p(t) - p0|`` breaches the limit.
+    - ``>`` / ``>=`` pass immediately when ``|p(t) - p0|`` meets the limit.
+    Stores the boolean result per sensor for a following ``VAL '<sensor>' 'bool'``.
+    """
+    from oqlos.core.base import StepStatus
+
+    sensor = str(act.target or "").strip()
+    op, thr_raw, win_raw, every_raw, unit = (str(act.args or "").split("|") + [""] * 5)[:5]
+    threshold = float(thr_raw)
+    window_s = int(win_raw) / 1000.0
+    every_s = min(int(every_raw) / 1000.0, window_s)
+    label = f"IF_DELTA_IN [{sensor}] |Δ| {op} {threshold:g} {unit} / {window_s:g}s".strip()
+
+    delta_results = getattr(interp, "_oql_delta_results", None)
+    if delta_results is None:
+        delta_results = {}
+        setattr(interp, "_oql_delta_results", delta_results)
+
+    if interp.mode != "execute" or interp._skip_waits:
+        delta_results[sensor] = True
+        interp.vars.set(sensor, True)
+        interp.out.step("    ⏳", f"{label} → true (simulated)")
+        return StepStatus.PASSED
+
+    started = time.monotonic()
+    initial, reported, refresh_error = _read_fresh_sensor(interp, sensor, label)
+    if initial is None:
+        delta_results[sensor] = False
+        interp.vars.set(sensor, False)
+        message = f"IF_DELTA_IN {sensor}: brak początkowego odczytu liczbowego ({reported})"
+        if refresh_error:
+            message += f" (firmware read failed: {refresh_error})"
+        interp.errors.append(message)
+        interp.out.error(message)
+        return StepStatus.FAILED
+
+    valid_followups = 0
+    max_abs_delta = 0.0
+    is_upper_bound = op in {"<", "<="}
+
+    while True:
+        elapsed = time.monotonic() - started
+        remaining = window_s - elapsed
+        if remaining <= 0:
+            break
+        _wait_until_sleep(min(every_s, remaining))
+        value, reported, refresh_error = _read_fresh_sensor(interp, sensor, label)
+        elapsed = time.monotonic() - started
+        if value is None:
+            continue
+        valid_followups += 1
+        delta = round(value - initial, 9)
+        abs_delta = abs(delta)
+        if abs_delta > max_abs_delta:
+            max_abs_delta = abs_delta
+
+        if is_upper_bound and not _delta_satisfies(abs_delta, op, threshold):
+            delta_results[sensor] = False
+            interp.vars.set(sensor, False)
+            message = (
+                f"IF_DELTA_IN {sensor} failed after {elapsed:.2f}s: "
+                f"{initial:g} → {value:g} {unit} (|Δ|={abs_delta:g}, expected {op} {threshold:g})"
+            ).strip()
+            interp.errors.append(message)
+            interp.out.error(message)
+            return StepStatus.FAILED
+
+        if not is_upper_bound and _delta_satisfies(abs_delta, op, threshold):
+            delta_results[sensor] = True
+            interp.vars.set(sensor, True)
+            interp.out.step(
+                "    ✅",
+                f"{label}: {initial:g} → {value:g} (|Δ|={abs_delta:g}) po {elapsed:.2f}s → true",
+            )
+            return StepStatus.PASSED
+
+    if valid_followups == 0:
+        delta_results[sensor] = False
+        interp.vars.set(sensor, False)
+        message = f"IF_DELTA_IN {sensor}: brak ważnego odczytu w oknie {int(win_raw)} ms"
+        if refresh_error:
+            message += f" (firmware read failed: {refresh_error})"
+        interp.errors.append(message)
+        interp.out.error(message)
+        return StepStatus.FAILED
+
+    if is_upper_bound:
+        delta_results[sensor] = True
+        interp.vars.set(sensor, True)
+        interp.out.step(
+            "    ✅",
+            f"{label}: max |Δ|={max_abs_delta:g} ({valid_followups} odczyt.) → true",
+        )
+        return StepStatus.PASSED
+
+    delta_results[sensor] = False
+    interp.vars.set(sensor, False)
+    message = (
+        f"IF_DELTA_IN {sensor} failed after {int(win_raw)} ms: "
+        f"max |Δ|={max_abs_delta:g} did not satisfy {op} {threshold:g} {unit}"
+    ).strip()
+    interp.errors.append(message)
+    interp.out.error(message)
+    return StepStatus.FAILED
+
+
 def exec_action_wait_until(interp: "OqlInterpreter", act: OqlAction) -> "StepStatus":
     """WAIT_UNTIL: poll the sensor until it is in range; TIMEOUT fails like ERROR.
 
@@ -452,6 +584,24 @@ def exec_action_val(interp: "OqlInterpreter", act: OqlAction) -> "StepStatus":
     from oqlos.core.base import StepStatus
 
     sensor = str(act.target or "").strip()
+    unit = str(act.args or "").strip()
+    delta_results = getattr(interp, "_oql_delta_results", {}) or {}
+    if unit.lower() in {"bool", "boolean", "true/false"} or (not unit and sensor in delta_results):
+        if sensor in delta_results:
+            bool_val = bool(delta_results[sensor])
+        elif isinstance(interp.vars.get(sensor), bool):
+            bool_val = bool(interp.vars.get(sensor))
+        elif interp.mode == "dry-run" and getattr(interp._sensor_eval, "_auto_mock", False):
+            bool_val = True
+        else:
+            message = f"VAL {sensor}: missing boolean result for bool observation"
+            interp.errors.append(message)
+            interp.out.error(message)
+            return StepStatus.FAILED
+        interp.vars.set(sensor, bool_val)
+        interp.out.step("    📊", f"VAL [{sensor}] = {'true' if bool_val else 'false'} {unit or 'bool'}".strip())
+        return StepStatus.PASSED if bool_val else StepStatus.FAILED
+
     val = _resolve_live_val(interp, sensor)
     if val is None and interp.mode == "dry-run" and getattr(interp._sensor_eval, "_auto_mock", False):
         val = _mock_missing_val(interp, sensor)
@@ -474,7 +624,6 @@ def exec_action_val(interp: "OqlInterpreter", act: OqlAction) -> "StepStatus":
 
     interp.vars.set(sensor, val)
     interp.sensor_values[sensor] = float(val)
-    unit = str(act.args or "").strip()
     interp.out.step("    📊", f"VAL [{sensor}] = {val:g} {unit}".strip())
     return _evaluate_val_thresholds(interp, sensor, float(val), unit)
 
@@ -975,6 +1124,7 @@ ACTION_HANDLERS = {
     "save": exec_action_save,
     "wait": exec_action_wait,
     "wait_until": exec_action_wait_until,
+    "if_delta_in": exec_action_if_delta_in,
     "min": exec_action_min_max,
     "max": exec_action_min_max,
     "val": exec_action_val,
