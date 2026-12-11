@@ -42,7 +42,9 @@ def main():
                 ["git", "merge-base", "HEAD", "refs/remotes/origin/main"], cwd=ROOT, text=True
             ).strip()
         )
-        result = adapter.check(ROOT, entries, base, args.deliverable, args.prepared_plan)
+        inventory = ROOT / ".governance/managed-copies.json"
+        managed_copies = json.loads(inventory.read_text()) if inventory.is_file() else None
+        result = adapter.check(ROOT, entries, base, args.deliverable, args.prepared_plan, managed_copies)
     except (OSError, ValueError, KeyError, RuntimeError, subprocess.CalledProcessError) as error:
         print(json.dumps({"ok": False, "error": str(error)}))
         return 1
