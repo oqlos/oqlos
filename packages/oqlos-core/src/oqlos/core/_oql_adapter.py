@@ -507,6 +507,15 @@ def _lower_if_delta_in(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) -
     return [CqlAction(kind="if_delta_in", target=a["sensor"], args=args, raw=cmd.raw)]
 
 
+def _lower_if_predelta_in(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) -> "list[CqlAction]":
+    """IF_PREDELTA_IN → jedna akcja ``if_predelta_in``; args jak ``if_delta_in``."""
+    a = cmd.args
+    args = "|".join(
+        str(part) for part in (a["operator"], a["threshold"], a["window_ms"], a["every_ms"], a.get("unit") or "")
+    )
+    return [CqlAction(kind="if_predelta_in", target=a["sensor"], args=args, raw=cmd.raw)]
+
+
 def _lower_calibrate_pressure(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) -> "list[CqlAction]":
     """CALIBRATE_PRESSURE → akcja ``calibrate_pressure``; args = ``unit|limit_min|limit_max|every_ms|timeout_ms``."""
     a = cmd.args
@@ -593,6 +602,7 @@ _CMD_LOWERERS: dict = {
     "CHECK": _lower_check,
     "IF_DELTA": _lower_if_delta,
     "IF_DELTA_IN": _lower_if_delta_in,
+    "IF_PREDELTA_IN": _lower_if_predelta_in,
     "CALIBRATE_PRESSURE": _lower_calibrate_pressure,
     "PRESSURE": _lower_pressure,
     "SAMPLE": _lower_sample,
