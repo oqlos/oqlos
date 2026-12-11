@@ -287,4 +287,15 @@ export const HardwareApi = {
   async ingestScannerCode(payload, options) {
     return post(CONNECT_HARDWARE_PATHS.scannerIngest, payload, options);
   },
+
+  async getUiMenu(options) {
+    return get("/api/v3/hardware/configuration/ui/menu", options);
+  },
+
+  async saveUiMenu(menu, role, options = {}) {
+    return put("/api/v3/hardware/configuration/ui/menu", { menu }, {
+      ...options,
+      headers: { ...(options.headers || {}), "X-Connect-Role": role || "" },
+    });
+  },
 };

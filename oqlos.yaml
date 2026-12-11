@@ -184,3 +184,41 @@ plugins:
         type: lung
         scale: {min: 0, max: 1000, default: 1000, unit: "steps/s"}
         conversion: {type: none}
+
+
+ui:
+  menu:
+    schema: wellmanifest.menu/v1
+    orientation: horizontal
+    labels: true
+    toggle:
+      icon: menu
+      shortClick: orientation
+      longPressMs: 550
+      longPress: labels
+    groupLabels:
+      hardware: Hardware
+      motion: Motion
+      scenarios: Scenarios
+      diagnostics: Diagnostics
+    items:
+      - {id: status, path: /status, labelKey: nav.hardware, icon: status, order: 10, group: hardware, roles: [admin, manager, technician, operator, viewer]}
+      - {id: hardware-modbus, path: /hardware-modbus, labelKey: nav.modbus, icon: modbus, order: 20, group: hardware, roles: [admin, manager, technician, operator, viewer]}
+      - {id: hardware-coils, path: /hardware-coils, labelKey: nav.coilTest, icon: coils, order: 30, group: hardware, roles: [admin, manager, technician, operator, viewer]}
+      - {id: hardware-m5-out, path: /hardware-m5-out, labelKey: nav.m5Out, icon: m5-out, order: 40, group: hardware, roles: [admin, manager, technician, operator, viewer]}
+      - {id: hardware-rtc, path: /hardware-rtc, labelKey: nav.rtc, icon: rtc, order: 50, group: hardware, roles: [admin, manager, technician, operator, viewer]}
+      - {id: motor-services, path: /motor-services, labelKey: nav.motorServices, icon: motor, order: 60, group: motion, roles: [admin, manager, technician, operator, viewer]}
+      - {id: scenario-files, path: /scenario-files, labelKey: nav.scenarioFiles, icon: scenarios, order: 70, group: scenarios, roles: [admin, manager, technician, operator, viewer]}
+      - {id: panel, path: /panel, labelKey: nav.panel, icon: panel, order: 80, group: diagnostics, roles: [admin, manager, technician, operator, viewer]}
+      - {id: api-docs, path: /api-docs, labelKey: nav.apiDocs, icon: api-docs, order: 90, group: diagnostics, roles: [admin, manager, technician, operator, viewer]}
+    roleOverrides:
+      system: {}
+      admin: {}
+      manager: {}
+      technician: {}
+      operator: {hide: [api-docs]}
+      viewer: {hide: [api-docs]}
+      guest:
+        hide: [hardware-modbus, hardware-coils, hardware-m5-out, hardware-rtc, motor-services, scenario-files, panel, api-docs]
+        order: [status]
+    userOverrides: {}
