@@ -53,7 +53,8 @@
           "lib/**",
           "packages/**",
           "test/**",
-          "tests/**"
+          "tests/**",
+          "oqlos/**"
         ]
       },
       "governance": {
@@ -121,7 +122,8 @@
           "events/**",
           "error/**",
           "models/**",
-          "proto/**"
+          "proto/**",
+          "scripts/check-docs-report.py"
         ]
       },
       "interfaces": {
