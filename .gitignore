@@ -242,3 +242,8 @@ build/
 
 /.subactor/leases/
 
+
+# Repository-local worktrees and operational state
+/.worktrees/
+/.subactor/recovery/
+/.subactor/cache/
