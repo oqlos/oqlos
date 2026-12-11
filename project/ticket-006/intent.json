@@ -1,0 +1,74 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-006",
+  "summary": "Bump root VERSION and dependency pins",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-006/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "VERSION",
+    "pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "4ec7e8048ff4caef78f84aa150ab25a2fddd4c3b",
+    "targetBranch": "main",
+    "outcome": "Bump the root VERSION and dependency pins to match the application package bump: VERSION/pyproject 0.1.45, oqlos-core==0.2.4, oqlos-models==0.2.2.",
+    "nonGoals": [
+      "No behavior or API changes",
+      "Do not bump the backend-shared-py submodule"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Root carrier bump paired with the application package bump in ticket-005.",
+      "components": [
+        {
+          "name": "release-bump",
+          "paths": [
+            "VERSION",
+            "pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the root carrier commit; VERSION and pins return to 0.1.44/0.2.1/0.2.3."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Root VERSION and pins match ticket-005; GOV-VERSION-001 clears once both release tickets and PR #24 land."
+      }
+    ]
+  }
+}
