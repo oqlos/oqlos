@@ -1,0 +1,76 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-007",
+  "summary": "Bump OqlOS package components to 0.2.4/0.2.2",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-007/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "oqlos/__init__.py",
+    "packages/oqlos-core/pyproject.toml",
+    "packages/oqlos-models/pyproject.toml"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "e5c7093f32aecd96197d1a66dc0d0b1d29346cb7",
+    "targetBranch": "main",
+    "outcome": "Bump oqlos/__init__.py to 0.1.45 and the workspace packages to oqlos-core 0.2.4 / oqlos-models 0.2.2; paired with the root carrier ticket-006.",
+    "nonGoals": [
+      "No behavior or API changes",
+      "Do not bump the backend-shared-py submodule"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 20,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Application half of the patch bump paired with the integration root carriers in ticket-006.",
+      "components": [
+        {
+          "name": "release-bump",
+          "paths": [
+            "oqlos/__init__.py",
+            "packages/oqlos-core/pyproject.toml",
+            "packages/oqlos-models/pyproject.toml"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the application bump commit; versions and package pins return to 0.1.44/0.2.3/0.2.1."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "./project/governance-check.sh"
+        ],
+        "evidence": "Application versions and package pins match the root carrier ticket-006; GOV-VERSION-001 clears once both bump tickets land."
+      }
+    ]
+  }
+}
