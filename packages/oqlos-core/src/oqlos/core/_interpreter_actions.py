@@ -273,13 +273,27 @@ def _read_fresh_sensor(interp: "OqlInterpreter", sensor: str, label: str) -> tup
     return value, reported, refresh_error
 
 
-def exec_action_if_delta_in(interp: "OqlInterpreter", act: OqlAction) -> "StepStatus":
-    """IF_DELTA_IN: observe ``|p(t) - p0|`` over ``window_ms`` with early exit.
+_PREDELTA_MIN_FOLLOWUPS = 2
 
-    - ``<`` / ``<=`` fail immediately when ``|p(t) - p0|`` breaches the limit.
-    - ``>`` / ``>=`` pass immediately when ``|p(t) - p0|`` meets the limit.
-    Stores the boolean result per sensor for a following ``VAL '<sensor>' 'bool'``.
+
+def _linear_forecast_abs_delta(samples: list[tuple[float, float]], horizon_s: float) -> float | None:
+    """Least-squares line through ``(t, Δ)`` samples, evaluated at ``horizon_s``.
+
+    ``samples`` always start with ``(0.0, 0.0)``. Returns ``None`` when the time
+    axis is degenerate (all samples at the same instant).
     """
+    n = len(samples)
+    mean_t = sum(t for t, _ in samples) / n
+    mean_d = sum(d for _, d in samples) / n
+    var_t = sum((t - mean_t) ** 2 for t, _ in samples)
+    if var_t <= 0:
+        return None
+    slope = sum((t - mean_t) * (d - mean_d) for t, d in samples) / var_t
+    intercept = mean_d - slope * mean_t
+    return abs(slope * horizon_s + intercept)
+
+
+def _run_delta_window(interp: "OqlInterpreter", act: OqlAction, name: str, predictive: bool) -> "StepStatus":
     from oqlos.core.base import StepStatus
 
     sensor = str(act.target or "").strip()
@@ -287,12 +301,22 @@ def exec_action_if_delta_in(interp: "OqlInterpreter", act: OqlAction) -> "StepSt
     threshold = float(thr_raw)
     window_s = int(win_raw) / 1000.0
     every_s = min(int(every_raw) / 1000.0, window_s)
-    label = f"IF_DELTA_IN [{sensor}] |Δ| {op} {threshold:g} {unit} / {window_s:g}s".strip()
+    label = f"{name} [{sensor}] |Δ| {op} {threshold:g} {unit} / {window_s:g}s".strip()
 
     delta_results = getattr(interp, "_oql_delta_results", None)
     if delta_results is None:
         delta_results = {}
         setattr(interp, "_oql_delta_results", delta_results)
+
+    def finish(ok: bool, message: str) -> "StepStatus":
+        delta_results[sensor] = ok
+        interp.vars.set(sensor, ok)
+        if ok:
+            interp.out.step("    ✅", message)
+            return StepStatus.PASSED
+        interp.errors.append(message)
+        interp.out.error(message)
+        return StepStatus.FAILED
 
     if interp.mode != "execute" or interp._skip_waits:
         delta_results[sensor] = True
@@ -303,18 +327,15 @@ def exec_action_if_delta_in(interp: "OqlInterpreter", act: OqlAction) -> "StepSt
     started = time.monotonic()
     initial, reported, refresh_error = _read_fresh_sensor(interp, sensor, label)
     if initial is None:
-        delta_results[sensor] = False
-        interp.vars.set(sensor, False)
-        message = f"IF_DELTA_IN {sensor}: brak początkowego odczytu liczbowego ({reported})"
+        message = f"{name} {sensor}: brak początkowego odczytu liczbowego ({reported})"
         if refresh_error:
             message += f" (firmware read failed: {refresh_error})"
-        interp.errors.append(message)
-        interp.out.error(message)
-        return StepStatus.FAILED
+        return finish(False, message)
 
     valid_followups = 0
     max_abs_delta = 0.0
     is_upper_bound = op in {"<", "<="}
+    samples: list[tuple[float, float]] = [(0.0, 0.0)]
 
     while True:
         elapsed = time.monotonic() - started
@@ -331,55 +352,61 @@ def exec_action_if_delta_in(interp: "OqlInterpreter", act: OqlAction) -> "StepSt
         abs_delta = abs(delta)
         if abs_delta > max_abs_delta:
             max_abs_delta = abs_delta
+        samples.append((elapsed, delta))
 
         if is_upper_bound and not _delta_satisfies(abs_delta, op, threshold):
-            delta_results[sensor] = False
-            interp.vars.set(sensor, False)
-            message = (
-                f"IF_DELTA_IN {sensor} failed after {elapsed:.2f}s: "
+            return finish(False, (
+                f"{name} {sensor} failed after {elapsed:.2f}s: "
                 f"{initial:g} → {value:g} {unit} (|Δ|={abs_delta:g}, expected {op} {threshold:g})"
-            ).strip()
-            interp.errors.append(message)
-            interp.out.error(message)
-            return StepStatus.FAILED
+            ).strip())
 
         if not is_upper_bound and _delta_satisfies(abs_delta, op, threshold):
-            delta_results[sensor] = True
-            interp.vars.set(sensor, True)
-            interp.out.step(
-                "    ✅",
-                f"{label}: {initial:g} → {value:g} (|Δ|={abs_delta:g}) po {elapsed:.2f}s → true",
-            )
-            return StepStatus.PASSED
+            return finish(True, f"{label}: {initial:g} → {value:g} (|Δ|={abs_delta:g}) po {elapsed:.2f}s → true")
+
+        if predictive and valid_followups >= _PREDELTA_MIN_FOLLOWUPS:
+            forecast = _linear_forecast_abs_delta(samples, window_s)
+            if forecast is not None and not _delta_satisfies(forecast, op, threshold):
+                rate = (samples[-1][1] - samples[0][1]) / elapsed if elapsed > 0 else 0.0
+                return finish(False, (
+                    f"{name} {sensor} failed after {elapsed:.2f}s (prognoza liniowa): "
+                    f"|Δ|={abs_delta:g}, trend {rate:+.4g} {unit}/s → prognoza |Δ|={forecast:g} "
+                    f"po {window_s:g}s nie spełnia {op} {threshold:g} {unit}"
+                ).strip())
 
     if valid_followups == 0:
-        delta_results[sensor] = False
-        interp.vars.set(sensor, False)
-        message = f"IF_DELTA_IN {sensor}: brak ważnego odczytu w oknie {int(win_raw)} ms"
+        message = f"{name} {sensor}: brak ważnego odczytu w oknie {int(win_raw)} ms"
         if refresh_error:
             message += f" (firmware read failed: {refresh_error})"
-        interp.errors.append(message)
-        interp.out.error(message)
-        return StepStatus.FAILED
+        return finish(False, message)
 
     if is_upper_bound:
-        delta_results[sensor] = True
-        interp.vars.set(sensor, True)
-        interp.out.step(
-            "    ✅",
-            f"{label}: max |Δ|={max_abs_delta:g} ({valid_followups} odczyt.) → true",
-        )
-        return StepStatus.PASSED
+        return finish(True, f"{label}: max |Δ|={max_abs_delta:g} ({valid_followups} odczyt.) → true")
 
-    delta_results[sensor] = False
-    interp.vars.set(sensor, False)
-    message = (
-        f"IF_DELTA_IN {sensor} failed after {int(win_raw)} ms: "
+    return finish(False, (
+        f"{name} {sensor} failed after {int(win_raw)} ms: "
         f"max |Δ|={max_abs_delta:g} did not satisfy {op} {threshold:g} {unit}"
-    ).strip()
-    interp.errors.append(message)
-    interp.out.error(message)
-    return StepStatus.FAILED
+    ).strip())
+
+
+def exec_action_if_delta_in(interp: "OqlInterpreter", act: OqlAction) -> "StepStatus":
+    """IF_DELTA_IN: observe ``|p(t) - p0|`` over ``window_ms`` with early exit.
+
+    - ``<`` / ``<=`` fail immediately when ``|p(t) - p0|`` breaches the limit.
+    - ``>`` / ``>=`` pass immediately when ``|p(t) - p0|`` meets the limit.
+    Stores the boolean result per sensor for a following ``VAL '<sensor>' 'bool'``.
+    """
+    return _run_delta_window(interp, act, "IF_DELTA_IN", predictive=False)
+
+
+def exec_action_if_predelta_in(interp: "OqlInterpreter", act: OqlAction) -> "StepStatus":
+    """IF_PREDELTA_IN: ``IF_DELTA_IN`` plus a linear forecast of ``|Δ|`` at window end.
+
+    After at least two valid follow-up readings a least-squares line through
+    ``(t, Δ)`` is extrapolated to the end of the window. When that forecast does
+    not satisfy the criterion the step ends ``False`` immediately, without
+    waiting for the real breach or for the window to elapse.
+    """
+    return _run_delta_window(interp, act, "IF_PREDELTA_IN", predictive=True)
 
 
 def exec_action_wait_until(interp: "OqlInterpreter", act: OqlAction) -> "StepStatus":
@@ -1272,6 +1299,7 @@ ACTION_HANDLERS = {
     "wait": exec_action_wait,
     "wait_until": exec_action_wait_until,
     "if_delta_in": exec_action_if_delta_in,
+    "if_predelta_in": exec_action_if_predelta_in,
     "calibrate_pressure": exec_action_calibrate_pressure,
     "pressure": exec_action_pressure,
     "min": exec_action_min_max,
