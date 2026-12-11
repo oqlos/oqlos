@@ -1,0 +1,34 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-009",
+  "summary": "Persist configured SVG menu as OQL configuration",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-009/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "frontend/package-lock.json",
+    "frontend/package.json",
+    "frontend/src/api/hardwareApi.js",
+    "frontend/src/components/SharedNav.jsx",
+    "frontend/src/config/menu.config.js",
+    "frontend/src/config/menu.icons.jsx",
+    "frontend/src/styles/global.css",
+    "oqlos.yaml",
+    "oqlos/api/hardware_configuration_routes.py",
+    "oqlos/hardware/configuration_models.py",
+    "tests/firmware/test_ui_menu_configuration.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null
+}

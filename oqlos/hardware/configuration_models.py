@@ -178,6 +178,7 @@ class HardwareConfiguration(BaseModel):
     variables: dict[str, Any] = Field(default_factory=dict)
     policies: dict[str, Any] = Field(default_factory=dict)
     secret_refs: dict[str, SecretReference] = Field(default_factory=dict, alias="secretRefs")
+    ui: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("plugins", mode="before")
     @classmethod

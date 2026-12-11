@@ -314,3 +314,53 @@ async def save_hardware_configuration_source(
         "activation_requires_config_path_change": not active,
         "requires_restart": True,
     }
+
+
+class UiMenuSaveRequest(BaseModel):
+    menu: dict[str, Any] = Field(default_factory=dict)
+
+
+@router.get("/ui/menu")
+async def get_ui_menu() -> dict[str, Any]:
+    path = _configured_path("hardware.configuration.ui.get")
+    try:
+        config = load_hardware_configuration(path)
+    except HardwareConfigurationError as exc:
+        raise _configuration_error(
+            exc,
+            operation_id="hardware.configuration.ui.get",
+            stage="config.load",
+            configured_source=True,
+        ) from exc
+    menu = config.ui.get("menu") if isinstance(config.ui, dict) else None
+    return {"ok": True, "schema": "wellmanifest.menu/v1", "menu": menu or {}, "requires_restart": False}
+
+
+@router.put("/ui/menu")
+async def save_ui_menu(
+    payload: UiMenuSaveRequest,
+    x_connect_role: str | None = Header(default=None, alias="X-Connect-Role"),
+) -> dict[str, Any]:
+    _require_system_role(x_connect_role)
+    path = _configured_path("hardware.configuration.ui.save")
+    try:
+        config = load_hardware_configuration(path)
+        updated = config.model_copy(update={"ui": {**config.ui, "menu": payload.menu}})
+        save_hardware_configuration(path, updated)
+    except HardwareConfigurationError as exc:
+        raise _configuration_error(
+            exc,
+            operation_id="hardware.configuration.ui.save",
+            stage="config.persist",
+            configured_source=True,
+        ) from exc
+    except OSError as exc:
+        raise _configuration_unavailable("hardware.configuration.ui.save", stage="config.persist") from exc
+    return {
+        "ok": True,
+        "schema": "wellmanifest.menu/v1",
+        "menu": payload.menu,
+        "persisted": True,
+        "active": True,
+        "requires_restart": False,
+    }

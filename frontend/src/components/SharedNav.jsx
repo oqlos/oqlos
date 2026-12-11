@@ -1,21 +1,12 @@
-import { useState, useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
-import { canConnectRoleAccessPath } from "../utils/rbac.policy.js";
+import { canConnectRoleAccessPath, normalizeConnectRole } from "../utils/rbac.policy.js";
 import { useAppConfig } from "../context/AppConfigProvider";
 import { useI18n } from "../i18n/I18nProvider";
 import { preserveUiNavSearchParams } from "../utils/ui-url-args-cookie.js";
-
-const navItems = [
-  { path: "/status", labelKey: "nav.hardware" },
-  { path: "/hardware-modbus", labelKey: "nav.modbus" },
-  { path: "/hardware-coils", labelKey: "nav.coilTest" },
-  { path: "/hardware-m5-out", labelKey: "nav.m5Out" },
-  { path: "/hardware-rtc", labelKey: "nav.rtc" },
-  { path: "/motor-services", labelKey: "nav.motorServices" },
-  { path: "/scenario-files", labelKey: "nav.scenarioFiles" },
-  { path: "/panel", labelKey: "nav.panel" },
-  { path: "/api-docs", labelKey: "nav.apiDocs" },
-];
+import { MENU_CONFIG, readMenuPrefs, resolveMenuItems, serializeMenuConfig, writeMenuPrefs } from "../config/menu.config.js";
+import { MenuIcon } from "../config/menu.icons.jsx";
+import { HardwareApi } from "../api/hardwareApi.js";
 
 export default function SharedNav({
   navContext = null,
@@ -26,71 +17,144 @@ export default function SharedNav({
 }) {
   const location = useLocation();
   const config = useAppConfig();
-  const { role, patch, iframeChild } = config;
+  const { role, patch, iframeChild, isAdmin } = config;
   const { t } = useI18n();
   const currentPath = location.pathname;
-  const visibleNavItems = navItems.filter((item) => canConnectRoleAccessPath(item.path || item.href, role));
+  const roleKey = normalizeConnectRole(role);
   const hasViewTabs = Array.isArray(viewTabs) && viewTabs.length > 0 && typeof onViewModeChange === "function";
   const hostLabel = typeof window !== "undefined" ? window.location.host : "OqlOS";
 
-  const [sidebarState, setSidebarState] = useState(() => {
-    return window.__activeSidebar
-      ? { active: true, collapsed: window.__activeSidebar.collapsed }
-      : { active: false, collapsed: false };
+  const [orientation, setOrientation] = useState(() => readMenuPrefs().orientation || MENU_CONFIG.orientation);
+  const [labels, setLabels] = useState(() => {
+    const prefs = readMenuPrefs();
+    return typeof prefs.labels === "boolean" ? prefs.labels : MENU_CONFIG.labels;
   });
+  const [menuConfig, setMenuConfig] = useState(MENU_CONFIG);
+  const [menuSaveState, setMenuSaveState] = useState("");
+  const longPressTimer = useRef(null);
+  const longPressTriggered = useRef(false);
 
   useEffect(() => {
-    if (window.__activeSidebar) {
-      setSidebarState({
-        active: true,
-        collapsed: window.__activeSidebar.collapsed,
-      });
-    }
-
-    const handleRegister = () => {
-      setSidebarState(
-        window.__activeSidebar
-          ? { active: true, collapsed: window.__activeSidebar.collapsed }
-          : { active: false, collapsed: false }
-      );
+    writeMenuPrefs({ orientation, labels });
+  }, [orientation, labels]);
+  useEffect(() => {
+    let active = true;
+    HardwareApi.getUiMenu()
+      .then((payload) => {
+        const menu = payload?.menu;
+        if (active && menu && Array.isArray(menu.items) && menu.items.length > 0) {
+          setMenuConfig((current) => ({ ...current, ...menu }));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
     };
-    window.addEventListener("oqlos-sidebar-registered", handleRegister);
-    return () => window.removeEventListener("oqlos-sidebar-registered", handleRegister);
   }, []);
+  useEffect(() => () => {
+    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+  }, []);
+
+  const menuItems = resolveMenuItems(menuConfig, roleKey, config.user).filter((item) =>
+    canConnectRoleAccessPath(item.path || item.href, roleKey),
+  );
+  const menuGroups = [];
+  for (const item of menuItems) {
+    const group = item.group || "general";
+    let bucket = menuGroups.find((entry) => entry.id === group);
+    if (!bucket) {
+      bucket = { id: group, items: [] };
+      menuGroups.push(bucket);
+    }
+    bucket.items.push(item);
+  }
+  const hasMenuGroups = menuGroups.length > 0;
+  const groupLabel = (group) => t(`nav.group.${group}`, (menuConfig.groupLabels || MENU_CONFIG.groupLabels)[group] || group);
+  const toggleConfig = menuConfig.toggle || MENU_CONFIG.toggle;
+
+  const clearMenuLongPress = () => {
+    if (longPressTimer.current) {
+      clearTimeout(longPressTimer.current);
+      longPressTimer.current = null;
+    }
+  };
+  const handleMenuTogglePointerDown = (event) => {
+    if (event.button !== undefined && event.button !== 0) return;
+    longPressTriggered.current = false;
+    clearMenuLongPress();
+    longPressTimer.current = setTimeout(() => {
+      longPressTriggered.current = true;
+      setLabels((value) => !value);
+    }, toggleConfig.longPressMs);
+  };
+  const handleMenuToggleClick = () => {
+    if (longPressTriggered.current) {
+      longPressTriggered.current = false;
+      return;
+    }
+    setOrientation((value) => (value === "horizontal" ? "vertical" : "horizontal"));
+  };
+  const menuToggleTitle = t("topbar.menu-toggle", "Klik: poziomo/pionowo · przytrzymaj: etykiety");
+
+  const saveMenu = async () => {
+    setMenuSaveState(t("topbar.menu-saving", "Zapisuję…"));
+    try {
+      const document = JSON.parse(serializeMenuConfig(menuConfig, { orientation, labels }));
+      await HardwareApi.saveUiMenu(document, config.role);
+      setMenuSaveState(t("topbar.menu-saved", "Zapisano"));
+    } catch {
+      setMenuSaveState(t("topbar.menu-save-failed", "Błąd zapisu"));
+    }
+  };
 
   const renderNavItem = (item) => {
     const itemPath = item.path || item.href;
     const active = item.path ? currentPath === item.path || currentPath.startsWith(`${item.path}/`) : false;
     const className = `nav-link nav-route-link ${active ? "active" : ""}`;
+    const label = t(item.labelKey);
+    const content = (
+      <>
+        <MenuIcon name={item.icon} className="nav-link-icon" />
+        <span className="nav-link-label">{label}</span>
+      </>
+    );
     if (item.href) {
       return (
-        <a key={item.href} href={item.href} className={className}>
-          {t(item.labelKey)}
+        <a
+          key={item.href}
+          href={item.href}
+          className={className}
+          title={labels ? undefined : label}
+          aria-label={label}
+        >
+          {content}
         </a>
       );
     }
     return (
-      <Link key={itemPath} to={preserveUiNavSearchParams(item.path, location.search)} className={className}>
-        {t(item.labelKey)}
+      <Link
+        key={itemPath}
+        to={preserveUiNavSearchParams(item.path, location.search)}
+        className={className}
+        title={labels ? undefined : label}
+        aria-label={label}
+      >
+        {content}
       </Link>
     );
   };
+
+  const renderMenuGroups = () => menuGroups.map((group) => (
+    <div key={group.id} className="nav-menu-group" role="group" aria-label={groupLabel(group.id)}>
+      <span className="nav-menu-group-label" aria-hidden="true">{groupLabel(group.id)}</span>
+      {group.items.map(renderNavItem)}
+    </div>
+  ));
 
   return (
     <nav className="nav">
       <div className="nav-top">
         <div className="nav-top-start">
-          {sidebarState.active && (
-            <button
-              type="button"
-              className={`nav-control-btn sidebar-toggle-btn role-force ${sidebarState.collapsed ? "active" : ""}`}
-              onClick={() => window.__activeSidebar?.toggleCollapsed()}
-              title={t("topbar.sidebar-toggle", "Pokaż/ukryj panel boczny")}
-              aria-pressed={sidebarState.collapsed ? "true" : "false"}
-            >
-              ☰
-            </button>
-          )}
           <div className="nav-brand">
             <Link to={preserveUiNavSearchParams("/status", location.search)} className="nav-brand-title">OqlOS</Link>
             <span className="nav-brand-host">{hostLabel}</span>
@@ -184,11 +248,38 @@ export default function SharedNav({
           </div>
         )}
       </div>
-      <div className="nav-menu">
-        {visibleNavItems.map(renderNavItem)}
+      <div className={`nav-menu nav-menu--${orientation} ${labels ? "nav-menu--labels" : "nav-menu--icons-only"}`}>
+        <button
+          id="sidebar-toggle-btn"
+          type="button"
+          className={`nav-control-btn sidebar-toggle-btn nav-menu-toggle role-force ${orientation === "vertical" ? "active" : ""}`}
+          onClick={handleMenuToggleClick}
+          onPointerDown={handleMenuTogglePointerDown}
+          onPointerUp={clearMenuLongPress}
+          onPointerLeave={clearMenuLongPress}
+          onPointerCancel={clearMenuLongPress}
+          onContextMenu={(event) => event.preventDefault()}
+          title={menuToggleTitle}
+          aria-label={menuToggleTitle}
+          aria-pressed={orientation === "vertical"}
+        >
+          <MenuIcon name={toggleConfig.icon} className="nav-menu-toggle-icon" />
+        </button>
+        {hasMenuGroups ? renderMenuGroups() : null}
+        {isAdmin && hasMenuGroups ? (
+          <button
+            type="button"
+            className="nav-control-btn nav-menu-save role-force"
+            onClick={saveMenu}
+            title={menuSaveState || t("topbar.menu-save", "Zapisz menu jako konfigurację OQL")}
+            aria-label={t("topbar.menu-save", "Zapisz menu jako konfigurację OQL")}
+          >
+            <MenuIcon name="save" className="nav-menu-save-icon" />
+          </button>
+        ) : null}
         {hasViewTabs ? (
           <>
-            {visibleNavItems.length > 0 ? <span className="nav-menu-divider" aria-hidden="true" /> : null}
+            {hasMenuGroups ? <span className="nav-menu-divider" aria-hidden="true" /> : null}
             <div
               className="nav-view-toggle"
               role="tablist"
