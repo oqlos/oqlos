@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "oqlos"
-version = "0.1.44"
+version = "0.1.45"
 description = "OqlOS — Operation Query Language runtime for hardware testing"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
-    "oqlos-models==0.2.1",
-    "oqlos-core==0.2.3",
+    "oqlos-models==0.2.2",
+    "oqlos-core==0.2.4",
     "fastapi>=0.110",
     "uvicorn>=0.28",
     "pydantic>=2.0",
