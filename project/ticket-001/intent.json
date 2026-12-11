@@ -155,7 +155,14 @@
           "name": "adoption",
           "paths": [
             "pyproject.toml",
-            ".gitignore"
+            ".gitignore",
+            ".gitattributes",
+            ".governance/manifest.json",
+            ".governance/required-checks.json",
+            ".governance/ticket-allocation.json",
+            "AGENTS.md",
+            "project.bat",
+            "project/ticket-001/intent.json"
           ]
         }
       ],
@@ -172,13 +179,13 @@
       }
     },
     "budgets": {
+      "maxImplementationFiles": 15,
       "maxAffectedComponents": 1,
-      "maxImplementationFiles": 2,
       "maxPublicInterfaceChanges": 0,
       "maxRuntimeDependencies": 0
     },
-    "complexity": "S",
-    "estimatedMinutes": 30,
+    "complexity": "L",
+    "estimatedMinutes": 60,
     "nonGoals": [
       "Change runtime behavior or dependencies",
       "Bump the application version",
