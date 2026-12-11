@@ -6,6 +6,11 @@
   — jedno wejście = wiele nazw (`AI01` = `PI1` = `v1`), koszt odświeżenia,
   semantyka błędów („brak wartości" ≠ `0.0`), kalibracja `zero`/`scale` i jej
   niezmiennik, komendy weryfikacji na rigu, checklista „wartość się nie zmienia".
+- **[One-time snapshot migration](information/snapshot-migration.md)**
+  — bezstratna migracja opublikowanego snapshotu, kontrakt `delivery.snapshotMigration`
+  i niezależna autoryzacja importu.
+- **[Continuity namespaces](information/continuity-namespaces.md)**
+  — jawne, izolowane przestrzenie nazw dla historii ciągłości i ich dzienników.
 - **[Sterowanie sprzętem przez OQL-over-MQTT + Panel testowy](HARDWARE_CONTROL_OQL_MQTT.md)**
   — architektura controller/agent/broker, uruchomienie, panel `/panel`, API `/api/v1/oql/*`,
   pełna lista verbów `manage` (w tym `usb-list`, `pi-diagnostics`, `usb-reset`), wdrożenie, troubleshooting.
