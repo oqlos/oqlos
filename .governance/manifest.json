@@ -54,7 +54,9 @@
           "packages/**",
           "test/**",
           "tests/**",
-          "oqlos/**"
+          "oqlos/**",
+          "frontend/**",
+          "oqlos.yaml"
         ]
       },
       "governance": {
