@@ -69,6 +69,7 @@
           ".github/workflows/new-project-governance.yml",
           ".gitignore",
           ".governance/**",
+          ".planfile/**",
           ".redup/**",
           ".reuse/**",
           ".subactor/**",
