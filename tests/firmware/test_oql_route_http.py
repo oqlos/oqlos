@@ -164,6 +164,125 @@ def test_manage_dispatches_verb_and_args(client):
         set_oql_controller(None)
 
 
+def test_execute_maps_remote_oql_diagnostics_to_client_error(client):
+    fake = _FakeController(
+        OqlResponse(
+            "c1",
+            ok=False,
+            result={
+                "ok": False,
+                "passed": 2,
+                "failed": 0,
+                "total": 2,
+                "errors": [
+                    "Linia 5: nieznana komenda 'VERSION:'",
+                    "Linia 6: nieznana komenda 'SCENARIO:'",
+                ],
+            },
+            error=None,
+            node_id="pi-hw",
+        )
+    )
+    set_oql_controller(fake)
+    try:
+        resp = client.post(
+            "/api/v1/oql/execute",
+            json={"oql": "VERSION: 4\nGOAL:\n  SET NAME [x]"},
+            headers={"X-Correlation-ID": "cor-http-input"},
+        )
+        assert resp.status_code == 400
+        body = resp.json()
+        assert body["ok"] is False
+        assert body["code"] == "C2004-DATA-0004"
+        context = body["metadata"]["context"]
+        assert context["remote_errors"] == [
+            "Linia 5: nieznana komenda 'VERSION:'",
+            "Linia 6: nieznana komenda 'SCENARIO:'",
+        ]
+        assert context["hint"].startswith("Multi-line OQL documents")
+        assert "VERSION:" in resp.text
+    finally:
+        set_oql_controller(None)
+
+
+def test_execute_script_failure_has_no_document_hint(client):
+    fake = _FakeController(
+        OqlResponse(
+            "c1",
+            ok=False,
+            result={"ok": False, "errors": ["VAL: nieznany czujnik"]},
+            error=None,
+            node_id="pi-hw",
+        )
+    )
+    set_oql_controller(fake)
+    try:
+        resp = client.post(
+            "/api/v1/oql/execute",
+            json={"oql": "VERSION: 4\nGOAL:\n  VAL 'x' 'OK/NOK'", "kind": "script"},
+        )
+        assert resp.status_code == 400
+        context = resp.json()["metadata"]["context"]
+        assert context["remote_errors"] == ["VAL: nieznany czujnik"]
+        assert "hint" not in context
+    finally:
+        set_oql_controller(None)
+
+
+def test_execute_keeps_agent_error_text_private(client):
+    """Diagnostics are forwarded, the raw remote ``error`` never is."""
+    fake = _FakeController(
+        OqlResponse(
+            "c2",
+            ok=False,
+            result={"ok": False, "errors": ["Linia 1: nieznana komenda 'VERSION:'"]},
+            error="secret broker detail must not escape",
+            node_id="pi-hw",
+        )
+    )
+    set_oql_controller(fake)
+    try:
+        resp = client.post("/api/v1/oql/execute", json={"oql": "VERSION: 4"})
+        assert resp.status_code == 400
+        assert resp.json()["code"] == "C2004-DATA-0004"
+        assert resp.json()["metadata"]["context"]["remote_errors"] == [
+            "Linia 1: nieznana komenda 'VERSION:'"
+        ]
+        assert "secret broker detail" not in resp.text
+    finally:
+        set_oql_controller(None)
+
+
+def test_execute_sanitizes_remote_diagnostics(client):
+    long_error = "X" * 500
+    fake = _FakeController(
+        OqlResponse(
+            "c3",
+            ok=False,
+            result={
+                "ok": False,
+                "errors": [
+                    "  first\n  line  ",
+                    long_error,
+                    *[f"err-{index}" for index in range(10)],
+                ],
+            },
+            error=None,
+            node_id="pi-hw",
+        )
+    )
+    set_oql_controller(fake)
+    try:
+        resp = client.post("/api/v1/oql/execute", json={"oql": "SET 'PUMP' '0'"})
+        assert resp.status_code == 400
+        diagnostics = resp.json()["metadata"]["context"]["remote_errors"]
+        assert len(diagnostics) <= 5
+        assert diagnostics[0] == "first line"
+        assert all(len(item) <= 200 for item in diagnostics)
+    finally:
+        set_oql_controller(None)
+
+
 def test_manage_maps_remote_hardware_error_without_leaking_detail(client):
     fake = _FakeController(
         OqlResponse(
