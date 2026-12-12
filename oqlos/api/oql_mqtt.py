@@ -71,31 +71,85 @@ def _safe_remote_label(value: object, fallback: str) -> str:
     return label[:128] if label else fallback
 
 
+_MAX_REMOTE_DIAGNOSTICS = 5
+_MAX_REMOTE_DIAGNOSTIC_CHARS = 200
+_DOCUMENT_HEADERS = ("VERSION:", "SCENARIO:", "DEVICE_TYPE:", "GOAL:")
+_HINT_DOCUMENT_NEEDS_SCRIPT = (
+    "Multi-line OQL documents require kind='script'; kind='command' accepts a "
+    "single command."
+)
+
+
+def _safe_remote_diagnostics(result: object) -> list[str]:
+    """Return sanitized interpreter diagnostics from a remote result payload.
+
+    ``result["errors"]`` holds parse/validation messages produced by the remote
+    interpreter. They are client-facing by design, so they can be forwarded — the
+    raw :attr:`OqlResponse.error` (exception text) never is.
+    """
+    if not isinstance(result, dict):
+        return []
+    raw = result.get("errors")
+    if not isinstance(raw, (list, tuple)):
+        return []
+    diagnostics: list[str] = []
+    for item in raw[:_MAX_REMOTE_DIAGNOSTICS]:
+        text = " ".join(str(item).split())
+        if text:
+            diagnostics.append(text[:_MAX_REMOTE_DIAGNOSTIC_CHARS])
+    return diagnostics
+
+
+def _document_hint(diagnostics: list[str], request_kind: str | None) -> str | None:
+    """Explain a document sent to the single-command path, when that is the cause."""
+    if (request_kind or "command") == "script":
+        return None
+    if any(header in item for item in diagnostics for header in _DOCUMENT_HEADERS):
+        return _HINT_DOCUMENT_NEEDS_SCRIPT
+    return None
+
+
 def raise_remote_oql_failure(
     resp: OqlResponse,
     *,
     correlation_id: str,
     operation_id: str,
+    request_kind: str | None = None,
 ) -> None:
-    public_code = resp.error_code if resp.error_code in CATALOG else "C2004-SYS-0000"
+    diagnostics = _safe_remote_diagnostics(resp.result)
+    if resp.error_code in CATALOG:
+        public_code = resp.error_code
+    elif diagnostics:
+        # A failed parse is a client error, even if the agent omits ``error_code``.
+        public_code = "C2004-DATA-0004"
+    else:
+        public_code = "C2004-SYS-0000"
     entry = CATALOG[public_code]
     node_id = _safe_remote_label(resp.node_id, "configured-node")
+    context: dict[str, Any] = {
+        "architecture": _safe_remote_label(resp.architecture, "SOA"),
+        "layer": _safe_remote_label(resp.layer, "firmware"),
+        "component": _safe_remote_label(resp.component, "oql-mqtt-agent"),
+        "stage": _safe_remote_label(resp.stage, "mqtt.response"),
+        "problem_source": "upstream",
+        "operation_id": operation_id,
+        "upstream_target": f"mqtt-node://{node_id}/oql",
+        "node_id": node_id,
+    }
+    if diagnostics:
+        context["remote_errors"] = diagnostics
+        hint = resp.result.get("hint") if isinstance(resp.result, dict) else None
+        hint_text = " ".join(hint.split()) if isinstance(hint, str) else ""
+        hint_text = hint_text or (_document_hint(diagnostics, request_kind) or "")
+        if hint_text:
+            context["hint"] = hint_text[:_MAX_REMOTE_DIAGNOSTIC_CHARS]
     raise OqlosError(
         code="remote_oql_execution_failed",
         public_code=public_code,
         status_code=entry.http_status,
         message=entry.message,
         correlation_id=correlation_id,
-        detail={
-            "architecture": _safe_remote_label(resp.architecture, "SOA"),
-            "layer": _safe_remote_label(resp.layer, "firmware"),
-            "component": _safe_remote_label(resp.component, "oql-mqtt-agent"),
-            "stage": _safe_remote_label(resp.stage, "mqtt.response"),
-            "problem_source": "upstream",
-            "operation_id": operation_id,
-            "upstream_target": f"mqtt-node://{node_id}/oql",
-            "node_id": node_id,
-        },
+        detail=context,
     )
 
 
@@ -127,6 +181,7 @@ async def execute_oql(
             resp,
             correlation_id=correlation_id,
             operation_id="oql.execute",
+            request_kind=req.kind,
         )
     response.headers["X-Correlation-ID"] = correlation_id
     return OqlExecuteResponse(
