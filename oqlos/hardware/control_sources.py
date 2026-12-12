@@ -157,10 +157,9 @@ def displaynet_url(device_or_plugin: str) -> str:
             os.environ.get("DRI0050_SIDECAR_URL", "http://127.0.0.1:8203"),
         ).rstrip("/")
     if device_or_plugin in ("stepper", "motor-tic249"):
-        return os.environ.get(
-            "STACKNET_TIC249_SIDECAR_URL",
-            os.environ.get("TIC249_SIDECAR_URL", "http://127.0.0.1:8205"),
-        ).rstrip("/")
+        from oqlos.hardware.lung_endpoint import lung_base_url
+
+        return lung_base_url().rstrip("/")
     raise ValueError(f"Nieznane urządzenie DisplayNet: {device_or_plugin}")
 
 

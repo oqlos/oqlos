@@ -14,6 +14,7 @@ from pathlib import Path
 import re
 import shlex
 import tempfile
+from collections.abc import Mapping
 from typing import Any
 
 import yaml
@@ -304,7 +305,47 @@ def resolve_effective_hardware_configuration(
             "configured": previous,
             "effective": value,
         })
+    _apply_lung_endpoint(effective, env, overrides)
     return effective, overrides
+
+
+def _apply_lung_endpoint(
+    config: HardwareConfiguration,
+    env: Mapping[str, str],
+    overrides: list[dict[str, Any]],
+) -> None:
+    """Resolve the lung location once (node name or address) and apply it.
+
+    ``motor-tic249`` can point at a sidecar on any host or at a local USB device;
+    the resolver in :mod:`oqlos.hardware.lung_endpoint` owns that decision so the
+    plugin, the control sources and the NVM check can never disagree.
+    """
+    plugin = config.plugins.get("motor-tic249")
+    if plugin is None:
+        return
+    from oqlos.hardware.lung_endpoint import resolve_lung_endpoint
+
+    endpoint = resolve_lung_endpoint(env)
+    previous_type = getattr(plugin, "connection_type", None)
+    previous_params = dict(plugin.connection_params)
+    plugin.connection_type = "usb" if endpoint.is_usb else "http"
+    for key in ("base_url", "serial_port", "serial_number"):
+        plugin.connection_params.pop(key, None)
+    plugin.connection_params.update(endpoint.connection_params())
+    if previous_type == plugin.connection_type and previous_params == plugin.connection_params:
+        return
+    overrides.append({
+        "path": "plugins.motor-tic249.connection",
+        "source": endpoint.source,
+        "configured": {
+            "connection_type": previous_type,
+            **previous_params,
+        },
+        "effective": {
+            "connection_type": plugin.connection_type,
+            **plugin.connection_params,
+        },
+    })
 
 
 def semantic_configuration_diff(
