@@ -15,12 +15,26 @@ C2004_HW_NVM_MISMATCH = "C2004-HW-0018"
 
 
 def _sidecar_base() -> str:
-    return os.getenv("OQLOS_LUNG_MOTOR_URL", "http://127.0.0.1:8205").rstrip("/")
+    """HTTP base URL of the lung sidecar, or an empty string when it has none.
+
+    ``OQLOS_LUNG_MOTOR_URL`` may be a node name or a local-USB selector, so the
+    raw value is not a URL. Resolution belongs to the shared resolver; a USB
+    deployment simply has no sidecar to validate.
+    """
+    from oqlos.hardware.lung_endpoint import lung_base_url
+
+    try:
+        return lung_base_url().rstrip("/")
+    except ValueError:
+        return ""
 
 
 async def check_tic249_nvm_profile(*, timeout: float = 2.0) -> dict[str, Any]:
     """Return validation summary; never raises."""
-    url = f"{_sidecar_base()}/api/nvm-validation"
+    base = _sidecar_base()
+    if not base:
+        return {"ok": True, "skipped": "lung_configured_as_usb"}
+    url = f"{base}/api/nvm-validation"
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.get(url)
