@@ -7,13 +7,26 @@ import json
 import os
 from typing import Any
 
-try:
-    from pimodbus.discovery import run_probe_matrix
-except ModuleNotFoundError:
-    from oqlos.hardware.discovery import _ensure_local_pimodbus_on_path
+run_probe_matrix: Any = None
 
-    _ensure_local_pimodbus_on_path()
-    from pimodbus.discovery import run_probe_matrix
+
+def _load_run_probe_matrix():
+    if run_probe_matrix is not None:
+        return run_probe_matrix
+    try:
+        from pimodbus.discovery import run_probe_matrix as _run_probe_matrix
+    except ModuleNotFoundError:
+        from oqlos.hardware.discovery import _ensure_local_pimodbus_on_path
+
+        _ensure_local_pimodbus_on_path()
+        try:
+            from pimodbus.discovery import run_probe_matrix as _run_probe_matrix
+        except ModuleNotFoundError as exc:
+            raise RuntimeError(
+                "Direct Modbus RTU probing requires optional package 'pimodbus', "
+                "which is not installed in this environment."
+            ) from exc
+    return _run_probe_matrix
 
 
 READ_METHODS = {
@@ -182,7 +195,7 @@ def run_modbus_probe(
     timeout: float,
 ) -> dict[str, Any]:
     """Try all requested Modbus RTU read combinations and return JSON-safe results."""
-    return run_probe_matrix(
+    return _load_run_probe_matrix()(
         serials=serials,
         baudrates=baudrates,
         parities=parities,

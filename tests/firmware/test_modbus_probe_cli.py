@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import importlib.abc
+import os
+import subprocess
 import sys
 import types
 from argparse import Namespace
@@ -129,3 +132,63 @@ def test_probe_options_from_args_override_environment(monkeypatch):
         "counts": [1, 2],
         "timeout": 1.25,
     }
+
+
+def test_hardware_diagnose_help_works_without_pimodbus():
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    script = """
+import importlib.abc, runpy, sys
+
+class _BlockPimodbus(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path, target=None):
+        if fullname == "pimodbus" or fullname.startswith("pimodbus."):
+            raise ModuleNotFoundError("No module named 'pimodbus'")
+        return None
+
+sys.meta_path.insert(0, _BlockPimodbus())
+sys.argv = ["hardware_diagnose", "--help"]
+runpy.run_module("oqlos.tools.hardware_diagnose", run_name="__main__")
+"""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(repo_root)
+    proc = subprocess.run(
+        [sys.executable, "-c", script],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "--modbus-probe" in proc.stdout
+
+
+def test_run_modbus_probe_raises_clear_error_when_pimodbus_missing(monkeypatch):
+    from oqlos.hardware import discovery
+
+    class _BlockPimodbus(importlib.abc.MetaPathFinder):
+        def find_spec(self, fullname, path, target=None):
+            if fullname == "pimodbus" or fullname.startswith("pimodbus."):
+                raise ModuleNotFoundError("No module named 'pimodbus'")
+            return None
+
+    for name in [mod for mod in sys.modules if mod == "pimodbus" or mod.startswith("pimodbus.")]:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setattr(modbus_probe, "run_probe_matrix", None)
+    monkeypatch.setattr(discovery, "_ensure_local_pimodbus_on_path", lambda: None)
+    blocker = _BlockPimodbus()
+    monkeypatch.setattr(sys, "meta_path", [blocker, *sys.meta_path])
+
+    import pytest
+    with pytest.raises(RuntimeError, match="pimodbus"):
+        modbus_probe.run_modbus_probe(
+            serials=["/dev/ttyUSB0"],
+            baudrates=[9600],
+            parities=["N"],
+            device_ids=[1],
+            functions=["read_coils"],
+            addresses=[0],
+            counts=[1],
+            timeout=0.1,
+        )
