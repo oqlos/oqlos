@@ -1041,3 +1041,98 @@ def test_stop_hui_hold_interrupted_by_emergency_shutdown(monkeypatch):
 
     run(scenario())
 
+
+def test_hui_hold_exact_replace_starts_valve_and_pump_concurrently(monkeypatch):
+    monkeypatch.setattr(hui_hold, "_VALVE_STAGGER_SECONDS", 0)
+    from oqlos.hardware import hui_profiles_oql
+
+    monkeypatch.setattr(hui_profiles_oql, "get_hui_default_valve_stagger_ms", lambda: 0)
+    monkeypatch.setattr(hui_hold, "_active_hold_key", None)
+
+    class ConcurrentBarrierGateway(ExactReplaceGateway):
+        def __init__(self) -> None:
+            super().__init__()
+            self.replace_entered = asyncio.Event()
+            self.pump_entered = asyncio.Event()
+
+        async def replace_valves_exact(self, valve_ids):
+            self.calls.append(("replace_valves_exact", tuple(valve_ids)))
+            self.replace_entered.set()
+            await asyncio.wait_for(self.pump_entered.wait(), timeout=1.0)
+            return {"ok": True, "valves_on": list(valve_ids)}
+
+        async def set_pump(self, speed_pct: float):
+            self.calls.append(("pump", float(speed_pct)))
+            if float(speed_pct) > 0:
+                self.pump_entered.set()
+                await asyncio.wait_for(self.replace_entered.wait(), timeout=1.0)
+            return {"ok": True, "speed_pct": float(speed_pct)}
+
+    gateway = ConcurrentBarrierGateway()
+    payload = run(hui_actions.start_hui_hold(gateway, "head-inflate"))
+    assert payload["ok"] is True
+    assert gateway.replace_entered.is_set()
+    assert gateway.pump_entered.is_set()
+    stages = [entry["stage"] for entry in payload["timeline"]]
+    assert "replace_valves" in stages
+    assert "set_pump" in stages
+    assert "valve_stagger" not in stages
+
+    class ConcurrentPumpFailingGateway(ExactReplaceGateway):
+        async def replace_valves_exact(self, valve_ids):
+            self.calls.append(("replace_valves_exact", tuple(valve_ids)))
+            return {"ok": True, "valves_on": list(valve_ids)}
+
+        async def set_pump(self, speed_pct: float):
+            self.calls.append(("pump", float(speed_pct)))
+            if float(speed_pct) > 0:
+                return {"ok": False, "error": "pump rejected"}
+            return {"ok": True, "speed_pct": 0.0}
+
+    monkeypatch.setattr(hui_hold, "_active_hold_key", None)
+    failing_gateway = ConcurrentPumpFailingGateway()
+    failed = run(hui_actions.start_hui_hold(failing_gateway, "head-inflate"))
+    assert failed["ok"] is False
+    assert failed["error"] == "Pump command failed"
+    assert failed["cleanup"]["ok"] is True
+
+
+def test_hui_hold_fallback_starts_valves_and_pump_concurrently(monkeypatch):
+    monkeypatch.setattr(hui_hold, "_VALVE_STAGGER_SECONDS", 0)
+    from oqlos.hardware import hui_profiles_oql
+
+    monkeypatch.setattr(hui_profiles_oql, "get_hui_default_valve_stagger_ms", lambda: 0)
+    monkeypatch.setattr(hui_hold, "_active_hold_key", None)
+
+    class ConcurrentFallbackGateway(BulkOffGateway):
+        def __init__(self) -> None:
+            super().__init__()
+            self.valve_entered = asyncio.Event()
+            self.pump_entered = asyncio.Event()
+            self._initial_shutdown_done = False
+
+        async def all_valves_off(self):
+            res = await super().all_valves_off()
+            self._initial_shutdown_done = True
+            return res
+
+        async def set_valve(self, valve_id: str, on: bool):
+            self.calls.append(("valve", valve_id, on))
+            if self._initial_shutdown_done and on:
+                self.valve_entered.set()
+                await asyncio.wait_for(self.pump_entered.wait(), timeout=1.0)
+            return True
+
+        async def set_pump(self, speed_pct: float):
+            self.calls.append(("pump", float(speed_pct)))
+            if self._initial_shutdown_done and float(speed_pct) > 0:
+                self.pump_entered.set()
+                await asyncio.wait_for(self.valve_entered.wait(), timeout=1.0)
+            return {"success": True, "data": {"power_pct": float(speed_pct)}}
+
+    gateway = ConcurrentFallbackGateway()
+    payload = run(hui_actions.start_hui_hold(gateway, "lp-pwm-plus10"))
+    assert payload["ok"] is True
+    assert gateway.valve_entered.is_set()
+    assert gateway.pump_entered.is_set()
+

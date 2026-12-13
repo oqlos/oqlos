@@ -115,9 +115,11 @@ class _LpActuatorSession:
         set_valve: Callable[[str, bool], None],
         min_power_pct: float,
         max_power_pct: float,
+        set_valve_and_pump: Callable[[str, bool, float], None] | None = None,
     ) -> None:
         self._set_pump = set_pump
         self._set_valve = set_valve
+        self._set_valve_and_pump = set_valve_and_pump
         self._max_power_pct = _clamp(max_power_pct, 10.0, 100.0)
         self._min_power_pct = min(float(min_power_pct), self._max_power_pct)
         self._active_mode = "idle"
@@ -142,6 +144,11 @@ class _LpActuatorSession:
         return self._max_power_pct
 
     def stop_all(self) -> None:
+        if self._set_valve_and_pump is not None and self._active_power > 0 and self._open_valves:
+            first_valve = next(iter(self._open_valves))
+            self._set_valve_and_pump(first_valve, False, 0.0)
+            self._active_power = 0.0
+            self._open_valves.discard(first_valve)
         if self._active_power > 0:
             self._set_pump(0.0)
             self._active_power = 0.0
@@ -176,7 +183,17 @@ class _LpActuatorSession:
                 if valve != target_valve:
                     self._set_valve(valve, False)
                     self._open_valves.discard(valve)
-            if target_valve not in self._open_valves:
+            need_open = target_valve not in self._open_valves
+            need_pump = mode != "bleed" and abs(clamped_power - self._active_power) >= 8.0
+            if need_open and need_pump and self._set_valve_and_pump is not None:
+                rounded = float(round(clamped_power))
+                self._set_valve_and_pump(target_valve, True, rounded)
+                self._open_valves.add(target_valve)
+                self._active_mode = mode
+                self._active_power = rounded
+                self.adjustments += 2
+                return
+            if need_open:
                 self._set_valve(target_valve, True)
                 self._open_valves.add(target_valve)
             self._active_mode = mode
@@ -297,6 +314,7 @@ def calibrate_pressure_channel(
     max_power_pct: float = 100.0,
     min_power_pct: float = 25.0,
     now: Callable[[], float] = time.monotonic,
+    set_valve_and_pump: Callable[[str, bool, float], None] | None = None,
 ) -> PressureCalibration:
     """Identify vacuum, passive bleed, and positive-pressure response with the mounted mask."""
     scale = pressure_scale_to_mbar(unit)
@@ -306,6 +324,7 @@ def calibrate_pressure_channel(
         set_valve=set_valve,
         min_power_pct=min_power_pct,
         max_power_pct=max_power_pct,
+        set_valve_and_pump=set_valve_and_pump,
     )
     started = now()
     try:
@@ -454,6 +473,7 @@ def control_pressure_to_target(
     max_power_pct: float = 100.0,
     min_power_pct: float = 25.0,
     now: Callable[[], float] = time.monotonic,
+    set_valve_and_pump: Callable[[str, bool, float], None] | None = None,
 ) -> dict[str, object]:
     """Drive ``sensor`` to ``target ± tolerance`` using calibrated adaptive PWM + valve control."""
     if target < limit_min or target > limit_max:
@@ -467,6 +487,7 @@ def control_pressure_to_target(
         set_valve=set_valve,
         min_power_pct=min_power_pct,
         max_power_pct=max_power_pct,
+        set_valve_and_pump=set_valve_and_pump,
     )
     started = now()
     polls = 0
