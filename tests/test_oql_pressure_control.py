@@ -375,3 +375,55 @@ def test_interpreter_dry_run_and_execute_pressure_pipeline(monkeypatch: pytest.M
     assert exec_res.ok is True, (interp.errors, exec_res.steps)
     assert "PI1" in interp._pressure_calibrations
     assert -11.0 <= interp.sensor_values["PI1"] <= -9.0
+
+
+def test_pressure_control_and_calibration_invoke_simultaneous_valve_and_pump() -> None:
+    plant = _PneumaticPlant()
+    simultaneous: list[tuple[str, bool, float]] = []
+
+    def set_valve_and_pump(valve_id: str, on: bool, power_pct: float) -> None:
+        simultaneous.append((valve_id, on, power_pct))
+        plant.set_valve(valve_id, on)
+        plant.set_pump(power_pct)
+
+    cal = calibrate_pressure_channel(
+        sensor="PI1",
+        unit="mbar",
+        limit_min=-25.0,
+        limit_max=25.0,
+        every_s=0.1,
+        timeout_s=20.0,
+        read=plant.read,
+        sleep=plant.sleep,
+        set_pump=plant.set_pump,
+        set_valve=plant.set_valve,
+        now=plant.now,
+        set_valve_and_pump=set_valve_and_pump,
+    )
+    assert ("valve-6", True, 50.0) in simultaneous
+    assert ("valve-6", False, 0.0) in simultaneous
+    assert ("valve-5", True, 50.0) in simultaneous
+    assert ("valve-5", False, 0.0) in simultaneous
+
+    simultaneous.clear()
+    plant.p = 0.0
+    res = control_pressure_to_target(
+        sensor="PI1",
+        target=-8.0,
+        tolerance=0.4,
+        unit="mbar",
+        limit_min=-25.0,
+        limit_max=25.0,
+        every_s=0.1,
+        timeout_s=20.0,
+        calibration=cal,
+        read=plant.read,
+        sleep=plant.sleep,
+        set_pump=plant.set_pump,
+        set_valve=plant.set_valve,
+        now=plant.now,
+        set_valve_and_pump=set_valve_and_pump,
+    )
+    assert abs(float(res["value"]) - (-8.0)) <= 0.4
+    assert any(v == "valve-6" and on is True and p > 0 for v, on, p in simultaneous)
+    assert any(v == "valve-6" and on is False and p == 0.0 for v, on, p in simultaneous)

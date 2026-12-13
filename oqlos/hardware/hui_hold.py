@@ -489,6 +489,21 @@ async def _engage_hold_valves(
     operations: list[dict[str, Any]],
     hold_key: str,
 ) -> dict[str, Any] | None:
+    if len(valve_ids) > 1:
+        valve_operations = await asyncio.gather(
+            *(_set_valve(gateway, str(valve_id), True) for valve_id in valve_ids)
+        )
+        operations.extend(valve_operations)
+        for valve_id, operation in zip(valve_ids, valve_operations):
+            if not operation["ok"]:
+                cleanup = await _shutdown_all_hui_hardware_unlocked(gateway)
+                return _hold_start_failure(
+                    hold_key,
+                    error=f"Valve {valve_id} failed",
+                    operations=operations,
+                    cleanup=cleanup,
+                )
+        return None
     for valve_id in valve_ids:
         operation = await _set_valve(gateway, str(valve_id), True)
         operations.append(operation)
@@ -500,9 +515,18 @@ async def _engage_hold_valves(
                 operations=operations,
                 cleanup=cleanup,
             )
-        # Exact replacement confirms the complete valve state. The following
-        # pump request preserves ordering without a fixed 100 ms delay.
     return None
+
+
+def _resolve_valve_stagger_ms(profile: dict[str, Any]) -> int:
+    stagger_ms = profile.get("valve_stagger_ms")
+    if stagger_ms is not None:
+        return int(stagger_ms)
+    try:
+        from oqlos.hardware.hui_profiles_oql import get_hui_default_valve_stagger_ms
+        return int(get_hui_default_valve_stagger_ms())
+    except Exception:
+        return int(_VALVE_STAGGER_SECONDS * 1000)
 
 
 async def _engage_hold_pump_if_needed(
@@ -580,6 +604,9 @@ async def _start_hui_hold_unlocked(gateway: Any, key: str) -> dict[str, Any]:
     exact_replace = callable(replace) and (
         not callable(supports_replace) or bool(supports_replace())
     )
+    stagger_ms = _resolve_valve_stagger_ms(profile)
+    pump_pct = float(profile.get("pump_pct") or 0.0)
+    has_pump = bool(pump_pct)
     if exact_replace:
         # Re-pressing the already active hold re-asserts the identical valve
         # mask and pump setpoint, so the depressurizing pump-off and the
@@ -596,44 +623,81 @@ async def _start_hui_hold_unlocked(gateway: Any, key: str) -> dict[str, Any]:
         if need_pump_off:
             pump_off = await _set_pump_best_effort(gateway, 0.0)
             operations.append(pump_off)
-        replace_started = _timing_start()
-        replace_result = await replace(tuple(profile["valves_on"]))
-        replace_operation = _operation(
-            "replace_valves",
-            _success(replace_result),
-            timing=replace_started,
-            valve_ids=list(profile["valves_on"]),
-            result=replace_result,
-        )
-        operations.append(replace_operation)
-        if (pump_off is not None and not pump_off["ok"]) or not replace_operation["ok"]:
-            cleanup = await _shutdown_all_hui_hardware_unlocked(gateway)
-            return _hold_start_failure(
-                hold_key,
-                error="Exact valve preparation failed",
-                operations=operations,
-                cleanup=cleanup,
-            )
-        stagger_ms = profile.get("valve_stagger_ms")
-        if stagger_ms is None:
-            try:
-                from oqlos.hardware.hui_profiles_oql import get_hui_default_valve_stagger_ms
-                stagger_ms = get_hui_default_valve_stagger_ms()
-            except Exception:
-                stagger_ms = int(_VALVE_STAGGER_SECONDS * 1000)
-        has_pump = bool(float(profile.get("pump_pct") or 0.0))
-        if not already_active and stagger_ms > 0 and has_pump:
-            stagger_started = _timing_start()
-            stagger_seconds = stagger_ms / 1000
-            await asyncio.sleep(stagger_seconds)
-            operations.append(
-                _operation(
-                    "valve_stagger",
-                    True,
-                    timing=stagger_started,
-                    seconds=stagger_seconds,
+            if not pump_off["ok"]:
+                cleanup = await _shutdown_all_hui_hardware_unlocked(gateway)
+                return _hold_start_failure(
+                    hold_key,
+                    error="Exact valve preparation failed",
+                    operations=operations,
+                    cleanup=cleanup,
                 )
+
+        async def _run_replace_valves() -> dict[str, Any]:
+            replace_started = _timing_start()
+            replace_result = await replace(tuple(profile["valves_on"]))
+            return _operation(
+                "replace_valves",
+                _success(replace_result),
+                timing=replace_started,
+                valve_ids=list(profile["valves_on"]),
+                result=replace_result,
             )
+
+        if has_pump and (already_active or stagger_ms <= 0):
+            # When no intentional stagger delay is configured, actuate valves (:8080 WS)
+            # and pump (:80 HTTP) in parallel so hold latency is max(t_valve, t_pump).
+            replace_operation, pump_operation = await asyncio.gather(
+                _run_replace_valves(),
+                _set_pump(gateway, pump_pct),
+            )
+            operations.extend([replace_operation, pump_operation])
+            if not replace_operation["ok"]:
+                cleanup = await _shutdown_all_hui_hardware_unlocked(gateway)
+                return _hold_start_failure(
+                    hold_key,
+                    error="Exact valve preparation failed",
+                    operations=operations,
+                    cleanup=cleanup,
+                )
+            if not pump_operation["ok"]:
+                cleanup = await _shutdown_all_hui_hardware_unlocked(gateway)
+                return _hold_start_failure(
+                    hold_key,
+                    error="Pump command failed",
+                    operations=operations,
+                    cleanup=cleanup,
+                )
+        else:
+            replace_operation = await _run_replace_valves()
+            operations.append(replace_operation)
+            if not replace_operation["ok"]:
+                cleanup = await _shutdown_all_hui_hardware_unlocked(gateway)
+                return _hold_start_failure(
+                    hold_key,
+                    error="Exact valve preparation failed",
+                    operations=operations,
+                    cleanup=cleanup,
+                )
+            if not already_active and stagger_ms > 0 and has_pump:
+                stagger_started = _timing_start()
+                stagger_seconds = stagger_ms / 1000
+                await asyncio.sleep(stagger_seconds)
+                operations.append(
+                    _operation(
+                        "valve_stagger",
+                        True,
+                        timing=stagger_started,
+                        seconds=stagger_seconds,
+                    )
+                )
+            pump_failure = await _engage_hold_pump_if_needed(
+                gateway,
+                pump_pct,
+                operations=operations,
+                hold_key=hold_key,
+            )
+            if pump_failure is not None:
+                return pump_failure
     else:
         shutdown_started = _timing_start()
         shutdown = await _shutdown_all_hui_hardware_unlocked(
@@ -649,23 +713,50 @@ async def _start_hui_hold_unlocked(gateway: Any, key: str) -> dict[str, Any]:
             )
         )
 
-        valve_failure = await _engage_hold_valves(
-            gateway,
-            tuple(profile["valves_on"]),
-            operations=operations,
-            hold_key=hold_key,
-        )
-        if valve_failure is not None:
-            return valve_failure
+        if has_pump and stagger_ms <= 0 and profile["valves_on"]:
+            valve_ids = tuple(profile["valves_on"])
+            results = await asyncio.gather(
+                *(_set_valve(gateway, str(valve_id), True) for valve_id in valve_ids),
+                _set_pump(gateway, pump_pct),
+            )
+            valve_operations = results[:-1]
+            pump_operation = results[-1]
+            operations.extend(results)
+            for valve_id, operation in zip(valve_ids, valve_operations):
+                if not operation["ok"]:
+                    cleanup = await _shutdown_all_hui_hardware_unlocked(gateway)
+                    return _hold_start_failure(
+                        hold_key,
+                        error=f"Valve {valve_id} failed",
+                        operations=operations,
+                        cleanup=cleanup,
+                    )
+            if not pump_operation["ok"]:
+                cleanup = await _shutdown_all_hui_hardware_unlocked(gateway)
+                return _hold_start_failure(
+                    hold_key,
+                    error="Pump command failed",
+                    operations=operations,
+                    cleanup=cleanup,
+                )
+        else:
+            valve_failure = await _engage_hold_valves(
+                gateway,
+                tuple(profile["valves_on"]),
+                operations=operations,
+                hold_key=hold_key,
+            )
+            if valve_failure is not None:
+                return valve_failure
 
-    pump_failure = await _engage_hold_pump_if_needed(
-        gateway,
-        float(profile["pump_pct"]),
-        operations=operations,
-        hold_key=hold_key,
-    )
-    if pump_failure is not None:
-        return pump_failure
+            pump_failure = await _engage_hold_pump_if_needed(
+                gateway,
+                pump_pct,
+                operations=operations,
+                hold_key=hold_key,
+            )
+            if pump_failure is not None:
+                return pump_failure
 
     _active_hold_key = hold_key
     _active_hold_started_at = perf_counter_ns()
