@@ -7,8 +7,7 @@ plugins:
   # -----------------------------------------------------------------------
   # Waveshare Modbus RTU Analog Input 8CH — pressure/analog sensors
   # -----------------------------------------------------------------------
-  # NOT USED on this rig: analog/pressure readings come from StackNet
-  # (/api/v1/adc). Kept declared and disabled so the plugin id keeps resolving.
+  # Disabled by default; enable in deployment config when RS485 Modbus ADC hardware is attached.
   modbus-adc:
     enabled: false
     connection_type: modbus-rtu
@@ -110,8 +109,7 @@ plugins:
   # -----------------------------------------------------------------------
   # Waveshare Modbus RTU IO 8CH — valve controller
   # -----------------------------------------------------------------------
-  # NOT USED on this rig: valves are driven by io-m5-4in8out through StackNet
-  # over UART (HTTP gateway). Declared and disabled for id stability only.
+  # Disabled by default; enable in deployment config when RS485 Modbus IO hardware is attached.
   modbus-io:
     enabled: false
     connection_type: modbus-rtu
@@ -147,18 +145,14 @@ plugins:
   # it over modbus-io and keeps modbus-io as fallback (see valve_controller.py).
   # -----------------------------------------------------------------------
   io-m5-4in8out:
-    # This rig drives valves through StackNet over UART, exposed by the
-    # stacknet_controller HTTP gateway (`POST /api/v1/oql`). No Modbus anywhere.
-    # base_url / maskauth_url are overridden from the environment
-    # (STACKNET_RUNTIME_URL, MASKAUTH_URL); identity comes from MASKAUTH_*.
+    # M5Stack 4In8Out valve controller via StackNet HTTP gateway (POST /api/v1/oql).
+    # base_url, maskauth_url and MaskAuth client identity can be overridden via
+    # STACKNET_RUNTIME_URL, MASKAUTH_URL and MASKAUTH_* environment variables.
     enabled: true
     connection_type: http
     connection_params:
-      base_url: http://stacknet.local
+      base_url: http://stacknet.local:8080
       maskauth_url: http://127.0.0.1:8219
-      maskauth_client_id: displaynet
-      maskauth_application: displaynet
-      maskauth_audience: stacknet
     timeout: 1.0
     retry_count: 1
     metadata:
