@@ -217,6 +217,41 @@ def test_calibrate_pressure_fails_when_mask_has_no_pressure_response() -> None:
     assert not any(plant.valves[v] for v in ("valve-4", "valve-5", "valve-6"))
 
 
+def test_calibrate_pressure_excludes_actuator_engage_latency_from_pulse_window() -> None:
+    """Slow HTTP/Modbus engage calls must not consume the 2s calibration drive window."""
+    plant = _PneumaticPlant(pos_gain=0.11, vac_gain=0.13, bleed_decay=1.5)
+
+    def delayed_set_valve(valve_id: str, state: bool) -> None:
+        if state:
+            plant.t += 1.05
+        plant.set_valve(valve_id, state)
+
+    def delayed_set_pump(power_pct: float) -> None:
+        if power_pct > 0:
+            plant.t += 1.05
+        plant.set_pump(power_pct)
+
+    cal = calibrate_pressure_channel(
+        sensor="PI1",
+        unit="mbar",
+        limit_min=-25.0,
+        limit_max=25.0,
+        every_s=0.1,
+        timeout_s=20.0,
+        read=plant.read,
+        sleep=plant.sleep,
+        set_pump=delayed_set_pump,
+        set_valve=delayed_set_valve,
+        now=plant.now,
+    )
+    assert cal.calibrated is True
+    assert 0.08 < cal.vacuum_gain_per_pct < 0.2
+    assert 0.07 < cal.pressurize_gain_per_pct < 0.2
+    assert cal.bleed_decay_rate > 0.5
+    assert plant.pump == 0.0
+    assert not any(plant.valves[v] for v in ("valve-4", "valve-5", "valve-6"))
+
+
 @pytest.mark.parametrize(
     ("initial", "target", "tolerance"),
     [
