@@ -84,9 +84,18 @@ class MaskAuthCapabilityClient:
         finally:
             connection.close()
         if status >= 400:
+            detail = raw.decode(errors="replace")
+            # `no-matching-grant` is a provisioning gap, not a hardware fault:
+            # name it so a failing calibration points at POST /v1/grants instead
+            # of surfacing as "command failed" somewhere downstream.
+            if status == 403 and "no-matching-grant" in detail:
+                raise RuntimeError(
+                    "MaskAuth has no grant for "
+                    f"{self.client_id}/{self.application}: {capability} on {resource}; "
+                    "provision it with POST /v1/grants"
+                )
             raise RuntimeError(
-                f"MaskAuth capability request failed: HTTP {status}: "
-                f"{raw.decode(errors='replace')}"
+                f"MaskAuth capability request failed: HTTP {status}: {detail}"
             )
         try:
             payload: Any = json.loads(raw.decode())
