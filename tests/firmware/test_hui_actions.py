@@ -1136,3 +1136,87 @@ def test_hui_hold_fallback_starts_valves_and_pump_concurrently(monkeypatch):
     assert gateway.valve_entered.is_set()
     assert gateway.pump_entered.is_set()
 
+
+def test_stop_hui_hold_uses_exact_replace_zero_and_skips_idle_pump_for_valve_only_hold(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(hui_hold, "_VALVE_STAGGER_SECONDS", 0)
+    from oqlos.hardware import hui_profiles_oql
+
+    monkeypatch.setattr(hui_profiles_oql, "get_hui_default_valve_stagger_ms", lambda: 0)
+    monkeypatch.setattr(hui_profiles_oql, "get_hui_skip_idle_pump_off", lambda: True)
+
+    gateway = ExactReplaceGateway()
+    assert run(hui_actions.start_hui_hold(gateway, "lp-bleed"))["ok"] is True
+    gateway.calls.clear()
+
+    stopped = run(hui_actions.stop_hui_hold(gateway, "lp-bleed"))
+    assert stopped["ok"] is True
+    assert stopped["status"] == "safe"
+    assert stopped["confirmed"]["pump_off"] is True
+    assert stopped["confirmed"]["valves_off"] == list(hui_actions.HUI_ALL_VALVE_IDS)
+    assert gateway.calls == [("replace_valves_exact", ())]
+
+    class ConcurrentStopExactGateway(ExactReplaceGateway):
+        def __init__(self) -> None:
+            super().__init__()
+            self.stop_phase = False
+            self.replace_entered = asyncio.Event()
+            self.pump_entered = asyncio.Event()
+
+        async def replace_valves_exact(self, valve_ids):
+            self.calls.append(("replace_valves_exact", tuple(valve_ids)))
+            if self.stop_phase and tuple(valve_ids) == ():
+                self.replace_entered.set()
+                await asyncio.wait_for(self.pump_entered.wait(), timeout=1.0)
+            return {"success": True, "data": {"valve_ids": list(valve_ids)}}
+
+        async def set_pump(self, speed_pct: float):
+            self.calls.append(("pump", float(speed_pct)))
+            if self.stop_phase and float(speed_pct) == 0.0:
+                self.pump_entered.set()
+                await asyncio.wait_for(self.replace_entered.wait(), timeout=1.0)
+            return {"success": True, "data": {"power_pct": float(speed_pct)}}
+
+    bar_gateway = ConcurrentStopExactGateway()
+    assert run(hui_actions.start_hui_hold(bar_gateway, "head-inflate"))["ok"] is True
+    bar_gateway.calls.clear()
+    bar_gateway.stop_phase = True
+
+    stopped_pump = run(hui_actions.stop_hui_hold(bar_gateway, "head-inflate"))
+    assert stopped_pump["ok"] is True
+    assert bar_gateway.replace_entered.is_set()
+    assert bar_gateway.pump_entered.is_set()
+    assert ("all_valves_off",) not in bar_gateway.calls
+    assert ("replace_valves_exact", ()) in bar_gateway.calls
+    assert ("pump", 0.0) in bar_gateway.calls
+
+
+def test_stop_hui_hold_falls_back_to_full_shutdown_when_exact_replace_zero_fails(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(hui_hold, "_VALVE_STAGGER_SECONDS", 0)
+
+    class FailOnStopExactGateway(ExactReplaceGateway):
+        async def replace_valves_exact(self, valve_ids):
+            self.calls.append(("replace_valves_exact", tuple(valve_ids)))
+            if tuple(valve_ids) == ():
+                return {"success": False, "error": "lease expired"}
+            return {"success": True, "data": {"valve_ids": list(valve_ids)}}
+
+    gateway = FailOnStopExactGateway()
+    assert run(hui_actions.start_hui_hold(gateway, "head-inflate"))["ok"] is True
+    gateway.calls.clear()
+
+    stopped = run(hui_actions.stop_hui_hold(gateway, "head-inflate"))
+    assert stopped["ok"] is True
+    assert ("all_valves_off",) in gateway.calls
+
+
+def test_stop_hui_hold_cold_stop_still_runs_full_shutdown() -> None:
+    gateway = ExactReplaceGateway()
+    stopped = run(hui_actions.stop_hui_hold(gateway, "lp-bleed"))
+    assert stopped["ok"] is True
+    assert ("all_valves_off",) in gateway.calls
+    assert ("pump", 0.0) in gateway.calls
+
