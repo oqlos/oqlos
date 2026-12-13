@@ -308,6 +308,11 @@ def apply_modbus_runtime_settings(
         config = plugin_configs.get(plugin_id)
         if config is None or getattr(config, "connection_type", "") != "modbus-rtu":
             continue
+        # A disabled plugin never opens a port, so advertising an applied runtime
+        # profile for it only misleads the operator (a rig without RS485 showed
+        # "Applied Modbus runtime profile" on every start).
+        if getattr(config, "enabled", True) is False:
+            continue
         overrides = runtime_modbus_plugin_overrides(settings, plugin_id)
         config.connection_params.update(overrides)
         applied[plugin_id] = dict(overrides)
