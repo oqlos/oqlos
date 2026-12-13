@@ -244,6 +244,10 @@ def _shutdown_progress(operations: list[dict[str, Any]]) -> dict[str, Any]:
         operation
         for operation in operations
         if operation.get("operation") == "all_valves_off"
+        or (
+            operation.get("operation") == "replace_valves"
+            and operation.get("valve_ids") == []
+        )
     ]
     bulk_executed = bool(bulk_operations)
     bulk_confirmed = bool(bulk_operations and bulk_operations[-1].get("ok"))
@@ -806,10 +810,86 @@ async def _stop_hui_hold_unlocked(
     stopped_key = _active_hold_key
     _active_hold_key = None
     _active_hold_started_at = None
-    # Always issue the independently controlled pump stop before checking the
-    # valve controller. _shutdown... then probes modbus-io once and returns a
-    # structured partial result instead of leaving the pump command unsent.
-    shutdown = await _shutdown_all_hui_hardware_unlocked(gateway)
+
+    replace = getattr(gateway, "replace_valves_exact", None)
+    supports_replace = getattr(gateway, "supports_exact_valve_replace", None)
+    exact_replace = callable(replace) and (
+        not callable(supports_replace) or bool(supports_replace())
+    )
+    matched_active = bool(stopped_key) and (not requested_key or requested_key == stopped_key)
+    shutdown: dict[str, Any] | None = None
+
+    if exact_replace and matched_active:
+        profile = None
+        try:
+            profile = get_hui_hold_profiles().get(stopped_key)
+        except ValueError:
+            profile = None
+        skip_idle = True
+        try:
+            from oqlos.hardware.hui_profiles_oql import get_hui_skip_idle_pump_off
+
+            skip_idle = get_hui_skip_idle_pump_off()
+        except Exception:
+            pass
+        need_pump_stop = not (
+            skip_idle and profile is not None and not float(profile.get("pump_pct") or 0.0)
+        )
+
+        async def _run_replace_valves_off() -> dict[str, Any]:
+            started = _timing_start()
+            try:
+                result = await replace(())
+            except Exception as exc:
+                return _operation(
+                    "replace_valves",
+                    False,
+                    timing=started,
+                    valve_ids=[],
+                    error=str(exc),
+                )
+            return _operation(
+                "replace_valves",
+                _success(result),
+                timing=started,
+                valve_ids=[],
+                result=result,
+            )
+
+        if need_pump_stop:
+            # Running replace_outputs(0) instead of all_outputs_off avoids
+            # colliding with dri0050_safety_stop() inside ESP32 firmware.
+            pump_op, replace_off = await asyncio.gather(
+                _set_pump_best_effort(gateway, 0.0),
+                _run_replace_valves_off(),
+            )
+        else:
+            replace_off = await _run_replace_valves_off()
+            pump_op = _operation(
+                "set_pump",
+                True,
+                timing=_timing_start(),
+                power_pct=0.0,
+                skipped=True,
+            )
+
+        if replace_off["ok"] and pump_op["ok"]:
+            operations = [pump_op, replace_off]
+            shutdown = {
+                "ok": True,
+                "status": "safe",
+                "degraded": False,
+                "command": "shutdown",
+                "operations": operations,
+                "timeline": _operation_timeline(operations),
+                **_shutdown_progress(operations),
+            }
+
+    if shutdown is None:
+        # Always issue the independently controlled pump stop before checking the
+        # valve controller. _shutdown... then probes modbus-io once and returns a
+        # structured partial result instead of leaving the pump command unsent.
+        shutdown = await _shutdown_all_hui_hardware_unlocked(gateway)
     payload = {
         "ok": bool(shutdown.get("ok")),
         "status": shutdown.get("status", "safe" if shutdown.get("ok") else "partial"),
