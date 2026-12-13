@@ -99,17 +99,39 @@ class M54In8OutPlugin(HardwarePlugin):
         if not base_url:
             return None
         secret_env = str(
-            params.get("maskauth_credential_env", "MASKAUTH_BOARDNET_CLIENT_SECRET")
+            params.get(
+                "maskauth_credential_env",
+                os.environ.get("MASKAUTH_CLIENT_SECRET_ENV", "MASKAUTH_DISPLAYNET_CLIENT_SECRET"),
+            )
         ).strip()
-        secret = os.environ.get(secret_env, "").strip()
+        secret = (
+            str(params.get("maskauth_client_secret", "")).strip()
+            or os.environ.get(secret_env, "").strip()
+        )
         if not secret:
             return None
+        # `boardnet` is retired: the live MaskAuth registry holds `displaynet`
+        # (subject displaynet-oql-configuration) and `maskfleet`. Defaulting to a
+        # client that is not registered made every StackNet command fail with
+        # 403 no-matching-grant, which surfaced as "PUMP command failed".
         return MaskAuthCapabilityClient(
             base_url,
-            str(params.get("maskauth_client_id", "boardnet")),
+            str(
+                params.get("maskauth_client_id")
+                or os.environ.get("MASKAUTH_CLIENT_ID")
+                or "displaynet"
+            ),
             secret,
-            str(params.get("maskauth_application", "boardnet")),
-            str(params.get("maskauth_audience", "stacknet")),
+            str(
+                params.get("maskauth_application")
+                or os.environ.get("MASKAUTH_APPLICATION")
+                or "displaynet"
+            ),
+            str(
+                params.get("maskauth_audience")
+                or os.environ.get("MASKAUTH_AUDIENCE")
+                or "stacknet"
+            ),
             self.config.timeout,
         )
 

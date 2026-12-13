@@ -7,8 +7,10 @@ plugins:
   # -----------------------------------------------------------------------
   # Waveshare Modbus RTU Analog Input 8CH — pressure/analog sensors
   # -----------------------------------------------------------------------
+  # NOT USED on this rig: analog/pressure readings come from StackNet
+  # (/api/v1/adc). Kept declared and disabled so the plugin id keeps resolving.
   modbus-adc:
-    enabled: true
+    enabled: false
     connection_type: modbus-rtu
     connection_params:
       serial_port: /dev/serial/by-id/usb-Prolific_Technology_Inc._USB-Serial_Controller_BOCJb118D16-if00
@@ -108,8 +110,10 @@ plugins:
   # -----------------------------------------------------------------------
   # Waveshare Modbus RTU IO 8CH — valve controller
   # -----------------------------------------------------------------------
+  # NOT USED on this rig: valves are driven by io-m5-4in8out through StackNet
+  # over UART (HTTP gateway). Declared and disabled for id stability only.
   modbus-io:
-    enabled: true
+    enabled: false
     connection_type: modbus-rtu
     connection_params:
       serial_port: /dev/serial/by-id/usb-1a86_USB_Single_Serial_5958006895-if00
@@ -143,12 +147,18 @@ plugins:
   # it over modbus-io and keeps modbus-io as fallback (see valve_controller.py).
   # -----------------------------------------------------------------------
   io-m5-4in8out:
-    enabled: false
-    connection_type: i2c
+    # This rig drives valves through StackNet over UART, exposed by the
+    # stacknet_controller HTTP gateway (`POST /api/v1/oql`). No Modbus anywhere.
+    # base_url / maskauth_url are overridden from the environment
+    # (STACKNET_RUNTIME_URL, MASKAUTH_URL); identity comes from MASKAUTH_*.
+    enabled: true
+    connection_type: http
     connection_params:
-      backend: smbus
-      bus: 1
-      address: 0x45
+      base_url: http://stacknet.local
+      maskauth_url: http://127.0.0.1:8219
+      maskauth_client_id: displaynet
+      maskauth_application: displaynet
+      maskauth_audience: stacknet
     timeout: 1.0
     retry_count: 1
     metadata:
