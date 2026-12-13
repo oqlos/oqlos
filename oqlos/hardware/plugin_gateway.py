@@ -184,7 +184,6 @@ class PluginHardwareGateway:
             ("io-m5-4in8out", "maskauth_url"): ("MASKAUTH_URL",),
             ("piadc", "base_url"): ("OQLOS_PIADC_URL", "PIADC_URL"),
             ("motor-dri0050", "base_url"): ("OQLOS_MOTOR_URL", "MOTOR_URL"),
-            ("motor-tic249", "base_url"): ("OQLOS_LUNG_MOTOR_URL", "LUNG_MOTOR_URL"),
         }
         for (plugin_id, parameter), env_names in url_overrides.items():
             value = next(
@@ -199,6 +198,7 @@ class PluginHardwareGateway:
                 "Hardware plugin %s %s overridden by env", plugin_id, parameter
             )
 
+        self._apply_lung_endpoint_override()
         self._apply_plugin_enable_env_overrides()
         self._apply_shared_modbus_bus_env_overrides()
         self._apply_modbus_env_overrides(
@@ -422,6 +422,31 @@ class PluginHardwareGateway:
                 "released_rtu_ports": released,
                 "actuation": False,
             }
+
+    def _apply_lung_endpoint_override(self) -> None:
+        """Resolve the lung location once: node name, address, or local USB.
+
+        A bare node name (`displaynet`) is a valid deployment value, so the raw
+        env var cannot be copied into `base_url` verbatim: it has to go through
+        the shared resolver that the control sources and the NVM check use too.
+        """
+        plugin = self._plugin_configs.get("motor-tic249")
+        if plugin is None:
+            return
+        from oqlos.hardware.lung_endpoint import NODE_ENV_KEYS, URL_ENV_KEYS, resolve_lung_endpoint
+
+        if not any(os.getenv(name) for name in URL_ENV_KEYS + NODE_ENV_KEYS):
+            return
+        try:
+            endpoint = resolve_lung_endpoint()
+        except ValueError as exc:
+            logger.error("Lung endpoint rejected: %s", exc)
+            return
+        plugin.connection_type = "usb" if endpoint.is_usb else "http"
+        for key in ("base_url", "serial_port", "serial_number"):
+            plugin.connection_params.pop(key, None)
+        plugin.connection_params.update(endpoint.connection_params())
+        logger.info("Lung endpoint resolved from env: %s", endpoint.describe())
 
     def _apply_plugin_enable_env_overrides(self) -> None:
         """Disable optional plugins on benches (motors/piadc) to avoid extra serial/USB churn."""
