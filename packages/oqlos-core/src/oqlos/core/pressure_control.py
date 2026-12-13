@@ -244,8 +244,8 @@ def _run_calibration_pulse(
     scale_to_mbar: float,
 ) -> tuple[float, float, float]:
     """Drive one calibration pulse (`+` or `-`) and identify gain + coast time."""
-    pulse_start = now()
     session.engage(mode, cal_power)
+    pulse_start = now()
     p = start_pressure
     while (now() - pulse_start) < max_drive_s:
         remaining = max_drive_s - (now() - pulse_start)
@@ -330,8 +330,8 @@ def calibrate_pressure_channel(
             min_response=to_unit(0.2), scale_to_mbar=scale,
         )
 
-        bleed_start = now()
         session.engage("bleed", 0.0)
+        bleed_start = now()
         p_bleed = p_vac_settled
         bleed_stop_band = max(to_unit(0.4), 0.35 * abs(p_vac_settled - ambient))
         while (now() - bleed_start) < min(2.0, max(0.4, timeout_s * 0.2)):
