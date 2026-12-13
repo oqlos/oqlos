@@ -58,6 +58,11 @@ async def execute(device: str, command: str, params: dict) -> dict:
         if command == "status":
             return {"success": True, "data": await status(device)}
         if device == "pump":
+            # The interpreter/plugin path emits a generic "set"; StackNet only
+            # knows "set_speed". Treating them as one avoided the failure
+            # "PUMP command failed (0)" that aborted LP calibration.
+            if command == "set":
+                command = "set_speed"
             if command == "stop":
                 data = await request(device, {"action": "stop"})
             elif command == "set_speed":
