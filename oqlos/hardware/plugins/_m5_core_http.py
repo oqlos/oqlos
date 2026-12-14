@@ -4,11 +4,52 @@ from __future__ import annotations
 
 import json
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
+import os
 from typing import Any
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 from ._maskauth_capability import MaskAuthCapabilityClient
+
+_STATIC_CAPABILITY_SCOPES: dict[str, tuple[str, str]] = {
+    "all_outputs_off": ("hardware.node.outputs.all-off", "hardware-node:stacknet/outputs"),
+    "replace_outputs": ("hardware.node.outputs.replace", "hardware-node:stacknet/outputs"),
+    "config_apply": ("hardware.node.network.identity.configure", "hardware-node:stacknet/network"),
+    "pump_stop": ("hardware.node.pump.stop", "hardware-node:stacknet/pump/pwm"),
+    "pump_run": ("hardware.node.pump.control", "hardware-node:stacknet/pump/pwm"),
+    "pump_set_duty": ("hardware.node.pump.control", "hardware-node:stacknet/pump/pwm"),
+    "tic_motion_configure": ("hardware.node.motor.configure", "hardware-node:stacknet/motor/tic249"),
+}
+
+
+def build_maskauth_client_from_env(
+    params: dict[str, Any] | None = None, timeout: float = 2.0
+) -> MaskAuthCapabilityClient | None:
+    """Resolve MaskAuth capability client using explicit params or environment."""
+    cfg = params or {}
+    base_url = str(cfg.get("maskauth_url") or os.environ.get("MASKAUTH_URL", "")).strip()
+    if not base_url:
+        return None
+    secret_env = str(
+        cfg.get(
+            "maskauth_credential_env",
+            os.environ.get("MASKAUTH_CLIENT_SECRET_ENV", "MASKAUTH_DISPLAYNET_CLIENT_SECRET"),
+        )
+    ).strip()
+    secret = (
+        str(cfg.get("maskauth_client_secret", "")).strip()
+        or os.environ.get(secret_env, "").strip()
+    )
+    if not secret:
+        return None
+    return MaskAuthCapabilityClient(
+        base_url,
+        str(cfg.get("maskauth_client_id") or os.environ.get("MASKAUTH_CLIENT_ID") or "displaynet"),
+        secret,
+        str(cfg.get("maskauth_application") or os.environ.get("MASKAUTH_APPLICATION") or "displaynet"),
+        str(cfg.get("maskauth_audience") or os.environ.get("MASKAUTH_AUDIENCE") or "stacknet"),
+        timeout,
+    )
 
 
 class CoreS3HttpClient:
@@ -90,22 +131,18 @@ class CoreS3HttpClient:
 
     @staticmethod
     def _authorization_scope(command: str, params: dict[str, Any]) -> tuple[str, str]:
-        if command == "all_outputs_off":
-            return "hardware.node.outputs.all-off", "hardware-node:stacknet/outputs"
-        if command == "replace_outputs":
-            return "hardware.node.outputs.replace", "hardware-node:stacknet/outputs"
-        if command == "config_apply":
-            return "hardware.node.network.identity.configure", "hardware-node:stacknet/network"
         if command == "set_coil" and isinstance(params.get("coil"), int):
             return "hardware.node.output.set", f"hardware-node:stacknet/output/{params['coil'] + 1}"
-        return "hardware.node.output.set", "hardware-node:stacknet/output/lease"
+        return _STATIC_CAPABILITY_SCOPES.get(
+            command, ("hardware.node.output.set", "hardware-node:stacknet/output/lease")
+        )
 
     def status(self) -> dict[str, Any]:
         return self._request("/api/v1/oql/status")
 
     def execute(self, command: str, params: dict[str, Any]) -> dict[str, Any]:
         effective_params = dict(params)
-        if command in {"set_coil", "replace_outputs", "config_apply"} and self.lease_id:
+        if command in {"set_coil", "replace_outputs", "config_apply", "pump_run", "pump_set_duty"} and self.lease_id:
             effective_params.setdefault("lease_id", self.lease_id)
         return self._request("/api/v1/oql", {"command": command, "params": effective_params})
 
