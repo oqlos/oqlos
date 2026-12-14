@@ -88,14 +88,42 @@ async def test_corrupt_settings_do_not_fall_back_to_boardnet():
 
 @pytest.mark.asyncio
 async def test_stacknet_pwm_scaling_and_stop(monkeypatch):
-    request = AsyncMock(return_value={"ok": True})
+    request = AsyncMock(return_value={"success": True})
     monkeypatch.setattr(stacknet_motor, "request", request)
-    assert (await stacknet_motor.execute("pump", "set_speed", {"power_pct": 100}))["success"]
-    assert request.await_args_list[0].args == ("pump", {"action": "set_duty", "duty_raw": 255})
-    assert request.await_args_list[1].args == ("pump", {"action": "enable"})
+    result = await stacknet_motor.execute("pump", "set_speed", {"power_pct": 100})
+    assert result["success"] is True
+    assert request.await_args_list[0].args[1]["command"] == "lease_acquire"
+    lease_id = request.await_args_list[0].args[1]["params"]["lease_id"]
+    assert request.await_args_list[1].args == (
+        "pump",
+        {"command": "pump_run", "params": {"duty_raw": 255, "lease_id": lease_id}},
+    )
+    request.reset_mock()
+    assert (await stacknet_motor.execute("pump", "set", {"power_pct": 50}))["success"] is True
+    assert request.await_args_list[1].args[1]["command"] == "pump_run"
+    assert request.await_args_list[1].args[1]["params"]["duty_raw"] == 128
     request.reset_mock()
     await stacknet_motor.execute("pump", "set_speed", {"power_pct": 0})
-    request.assert_awaited_once_with("pump", {"action": "stop"})
+    request.assert_awaited_once_with("pump", {"command": "pump_stop", "params": {}})
+    request.reset_mock()
+    await stacknet_motor.execute("pump", "stop", {})
+    request.assert_awaited_once_with("pump", {"command": "pump_stop", "params": {}})
+
+
+@pytest.mark.asyncio
+async def test_stacknet_pump_run_failure_issues_pump_stop_failsafe(monkeypatch):
+    seen = []
+
+    async def fake_request(device, body=None):
+        seen.append((device, body))
+        if body["command"] == "pump_run":
+            raise ValueError("pump busy")
+        return {"ok": True}
+
+    monkeypatch.setattr(stacknet_motor, "request", fake_request)
+    result = await stacknet_motor.execute("pump", "set_speed", {"power_pct": 60})
+    assert result["success"] is False
+    assert [b["command"] for _, b in seen] == ["lease_acquire", "pump_run", "pump_stop"]
 
 
 @pytest.mark.asyncio
@@ -204,20 +232,110 @@ async def test_explicit_boardnet_disables_stacknet_exact_replace_but_keeps_emerg
 
 
 @pytest.mark.asyncio
-async def test_stacknet_http_transport_uses_device_path_and_existing_auth(monkeypatch):
+async def test_stacknet_http_transport_uses_oql_endpoint_and_preserves_port(monkeypatch):
+    import json
     import httpx
     calls = []
     def respond(request):
         calls.append(request)
-        return httpx.Response(200, json={"ok": True})
+        return httpx.Response(200, json={"success": True, "data": {"ok": True}})
     client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
     monkeypatch.setattr(stacknet_motor.httpx, "AsyncClient", lambda **kwargs: client)
     monkeypatch.setenv("STACKNET_RUNTIME_URL", "http://stacknet.test:8080")
     monkeypatch.setenv("STACKNET_OQL_TOKEN", "test-token")
+    monkeypatch.delenv("MASKAUTH_URL", raising=False)
     await stacknet_motor.request("stepper", {"action": "halt"})
-    assert str(calls[0].url) == "http://stacknet.test/api/v1/motor"
+    assert str(calls[0].url) == "http://stacknet.test:8080/api/v1/oql"
     assert calls[0].headers["X-OQL-Token"] == "test-token"
+    assert calls[0].headers["X-Correlation-ID"].startswith("boardnet-")
+    assert calls[0].headers["Idempotency-Key"]
     assert calls[0].method == "POST"
+    assert json.loads(calls[0].content) == {"command": "halt", "params": {}}
+
+
+@pytest.mark.asyncio
+async def test_stacknet_pump_uses_maskauth_scopes_and_oql_status(monkeypatch):
+    import json
+    import httpx
+    from oqlos.hardware.plugins import _m5_core_http
+
+    calls = []
+    minted = []
+
+    class FakeCapClient:
+        def token(self, capability: str, resource: str) -> str:
+            minted.append((capability, resource))
+            return f"cap-{capability}"
+
+    def respond(request):
+        calls.append(request)
+        if request.method == "GET":
+            return httpx.Response(
+                200,
+                json={
+                    "success": True,
+                    "data": {
+                        "pump_control_contract": "dri0050-duty-enable-v1",
+                        "pump": {"valid": True, "enabled": True, "duty_raw": 128},
+                    },
+                },
+            )
+        return httpx.Response(200, json={"success": True, "data": {"duty_raw": 191}})
+
+    real_async_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        stacknet_motor.httpx,
+        "AsyncClient",
+        lambda **kwargs: real_async_client(transport=httpx.MockTransport(respond)),
+    )
+    monkeypatch.setattr(stacknet_motor, "build_maskauth_client_from_env", lambda timeout=5.0: FakeCapClient())
+    monkeypatch.setenv("STACKNET_RUNTIME_URL", "http://192.168.188.164:8080")
+    monkeypatch.delenv("STACKNET_OQL_TOKEN", raising=False)
+
+    status_res = await stacknet_motor.execute("pump", "status", {})
+    assert status_res["success"] is True
+    assert status_res["data"]["pwm_value"] == 128
+    assert status_res["data"]["power_pct"] == 50.2
+    assert str(calls[0].url) == "http://192.168.188.164:8080/api/v1/oql/status"
+
+    run_res = await stacknet_motor.execute("pump", "set_speed", {"power_pct": 75})
+    assert run_res["success"] is True
+    assert minted == [
+        ("hardware.node.output.set", "hardware-node:stacknet/output/lease"),
+        ("hardware.node.pump.control", "hardware-node:stacknet/pump/pwm"),
+    ]
+    assert calls[1].headers["Authorization"] == "Bearer cap-hardware.node.output.set"
+    assert calls[2].headers["Authorization"] == "Bearer cap-hardware.node.pump.control"
+    assert json.loads(calls[2].content)["command"] == "pump_run"
+    assert _m5_core_http.CoreS3HttpClient._authorization_scope("pump_stop", {}) == (
+        "hardware.node.pump.stop",
+        "hardware-node:stacknet/pump/pwm",
+    )
+
+
+@pytest.mark.asyncio
+async def test_stacknet_404_and_legacy_paths_report_configuration_error(monkeypatch):
+    import httpx
+
+    def respond_404(request):
+        return httpx.Response(404, text="404 Nothing matches the given URI")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond_404))
+    monkeypatch.setattr(stacknet_motor.httpx, "AsyncClient", lambda **kwargs: client)
+    monkeypatch.setenv("STACKNET_RUNTIME_URL", "http://stacknet.test:8080")
+    monkeypatch.setenv("STACKNET_OQL_TOKEN", "test-token")
+
+    res = await stacknet_motor.execute("pump", "stop", {})
+    assert res["success"] is False
+    assert "404" in res["error"]
+    assert "/api/v1/oql" in res["error"]
+    assert "Błąd połączenia lub autoryzacji" not in res["error"]
+
+    monkeypatch.setenv("STACKNET_MOTOR_URL", "http://stacknet.test:8080/api/v1/dri0050")
+    res_legacy = await stacknet_motor.execute("pump", "status", {})
+    assert res_legacy["success"] is False
+    assert "konfiguracji" in res_legacy["error"]
+    assert "/api/v1/oql" in res_legacy["error"]
 
 
 @pytest.mark.asyncio
