@@ -447,3 +447,23 @@ def test_result_payload_is_json_safe():
     payload = cql_cli._result_payload(result)
 
     assert json.loads(json.dumps(payload, ensure_ascii=False))["variables"]["pump"] == "0"
+
+
+def test_formatting_imports_offline_without_interpreter_or_hardware_client():
+    import subprocess
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parent.parent
+    code = (
+        "import sys\n"
+        f"sys.path.insert(0, {str(repo_root)!r})\n"
+        "sys.modules['hardware_client'] = None\n"
+        "sys.modules['oqlos.core.interpreter'] = None\n"
+        "sys.modules['oqlos.tools.hardware_diagnose.health'] = None\n"
+        "from oqlos.tools.cql_cli.formatting import canonicalize_oql_text\n"
+        "assert 'oqlos.tools.cql_cli.commands' not in sys.modules\n"
+        "assert 'oqlos.tools.cql_cli.preflight' not in sys.modules\n"
+        "assert canonicalize_oql_text('SET [motor 1] = [ON]\\n') == \"SET 'motor 1' 'ON'\\n\"\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
+    assert proc.returncode == 0, proc.stderr or proc.stdout
