@@ -1,0 +1,75 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-027",
+  "summary": "Link bench test to deployment via test ID and PASS/FAIL receipt (OQ-01)",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-027/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "packages/oqlos-core/src/oqlos/core/bench_evidence.py",
+    "packages/oqlos-core/tests/test_bench_evidence.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "82e2f3fc79f5833fdf5279c3bf9e55c1306c8feb",
+    "targetBranch": "main",
+    "outcome": "Add bench test evidence record builder and deployment linker preserving scenario version, timezone-aware timestamp, unit, and environment class, separating simulation from physical measurement (OQ-01).",
+    "nonGoals": [
+      "No hardware actuation, live deployment execution, MQTT dispatch, or production verification."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add standalone evidence normalization and deployment linking helper in oqlos.core.bench_evidence reusing is_supported_oql_version.",
+      "components": [
+        {
+          "name": "ticket-027",
+          "paths": [
+            "packages/oqlos-core/src/oqlos/core/bench_evidence.py",
+            "packages/oqlos-core/tests/test_bench_evidence.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add packages/oqlos-core/src/oqlos/core/bench_evidence.py."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=packages/oqlos-core/src pytest -q packages/oqlos-core/tests/test_bench_evidence.py"
+        ],
+        "evidence": "packages/oqlos-core/tests/test_bench_evidence.py"
+      }
+    ]
+  }
+}
