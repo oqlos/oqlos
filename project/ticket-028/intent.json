@@ -1,0 +1,75 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-028",
+  "summary": "Add synthetic v6 AST parity fixture distinguishing TASK and TEST_STEP (OQ-02)",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P2",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-028/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "packages/oqlos-core/src/oqlos/core/ast_parity_fixture.py",
+    "packages/oqlos-core/tests/test_ast_parity_fixture.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "82e2f3fc79f5833fdf5279c3bf9e55c1306c8feb",
+    "targetBranch": "main",
+    "outcome": "Add synthetic v6 AST parity fixture verifying Python parse_oql distinguishes TASK vs TEST_STEP while failing closed (UNAVAILABLE_NO_TS_PARSER / MISSING_CORPUS) when TS runtime or corpus is absent (OQ-02).",
+    "nonGoals": [
+      "No TypeScript parser implementation added to oqlos-core and no fabricated cross-runtime PASS."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add standalone v6 parity fixture and evaluator in oqlos.core.ast_parity_fixture calling existing parse_oql.",
+      "components": [
+        {
+          "name": "ticket-028",
+          "paths": [
+            "packages/oqlos-core/src/oqlos/core/ast_parity_fixture.py",
+            "packages/oqlos-core/tests/test_ast_parity_fixture.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add packages/oqlos-core/src/oqlos/core/ast_parity_fixture.py."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=packages/oqlos-core/src pytest -q packages/oqlos-core/tests/test_ast_parity_fixture.py"
+        ],
+        "evidence": "packages/oqlos-core/tests/test_ast_parity_fixture.py"
+      }
+    ]
+  }
+}
