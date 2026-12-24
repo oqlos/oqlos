@@ -1,0 +1,75 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-026",
+  "summary": "Add unified scenario version parser gate for v4 and v6 (OQ-00)",
+  "workstream": "application",
+  "classification": {
+    "kind": "FEATURE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-026/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "packages/oqlos-core/src/oqlos/core/scenario_version_gate.py",
+    "packages/oqlos-core/tests/test_scenario_version_gate.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "18281ad3fa5f553e3f6c889cef21172fc9d21720",
+    "targetBranch": "main",
+    "outcome": "Add unified scenario version parser selection gate for v4/v6 rejecting unknown versions and unavailable parsers without allowing PASS (OQ-00).",
+    "nonGoals": [
+      "No hardware actuation, live LLM calls, network dispatch, or runtime deployment."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 25,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 1,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add unified scenario version parser selection gate for v4/v6 rejecting unknown versions and unavailable parsers without allowing PASS (OQ-00).",
+      "components": [
+        {
+          "name": "ticket-026",
+          "paths": [
+            "packages/oqlos-core/src/oqlos/core/scenario_version_gate.py",
+            "packages/oqlos-core/tests/test_scenario_version_gate.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [
+        "Add packages/oqlos-core/src/oqlos/core/scenario_version_gate.py."
+      ],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the ticket commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "PYTHONPATH=packages/oqlos-core/src pytest -q packages/oqlos-core/tests/test_scenario_version_gate.py"
+        ],
+        "evidence": "packages/oqlos-core/tests/test_scenario_version_gate.py"
+      }
+    ]
+  }
+}
