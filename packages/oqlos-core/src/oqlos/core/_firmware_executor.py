@@ -94,11 +94,11 @@ class FirmwareExecutor:
         if self._firmware is None:
             try:
                 from oqlos.hardware.firmware_adapter import FirmwareAdapter
-            except ImportError:
+            except ImportError as exc:
                 raise RuntimeError(
                     "FirmwareAdapter not available — install oqlos with firmware extras "
                     "or run inside the c2004 monorepo"
-                )
+                ) from exc
             self._firmware = FirmwareAdapter(base_url=self._firmware_url)
         return self._firmware
 
