@@ -247,3 +247,7 @@ build/
 /.worktrees/
 /.subactor/recovery/
 /.subactor/cache/
+
+# CI external workspace checkouts (cloned by .github/workflows/test.yml)
+/packages/pimodbus/
+/packages/oql-scenario/
