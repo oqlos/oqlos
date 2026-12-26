@@ -1,0 +1,72 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-033",
+  "summary": "Isolate HUI profile lookup from sibling oql-scenario in tests",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-033/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "tests/conftest.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "3863de7c0550ab85dd7647e2f34693faf9b061e7",
+    "targetBranch": "main",
+    "outcome": "Unit tests no longer read sibling ../oql-scenario/layers/hardware/hui-profiles.oql unless a test explicitly sets OQLOS_HUI_PROFILES_OQL.",
+    "nonGoals": [
+      "Do not modify hui_hold.py, hui_lung_recipe.py, or oql-scenario calibration files."
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 5,
+    "budgets": {
+      "maxImplementationFiles": 1,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Add autouse _isolate_hui_profiles fixture in tests/conftest.py mirroring _isolate_control_sources.",
+      "components": [
+        {
+          "name": "test-isolation",
+          "paths": [
+            "tests/conftest.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "pytest -q tests/firmware/test_hui_actions.py tests/firmware/test_hui_profiles_oql.py tests/firmware/test_hui_profile_source_api.py",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "project/ticket-033/README.md"
+      }
+    ]
+  }
+}

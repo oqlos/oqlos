@@ -30,3 +30,14 @@ def _isolate_control_sources(monkeypatch, tmp_path):
     config_file = tmp_path / "test-control-sources.json"
     monkeypatch.setenv("OQLOS_CONTROL_SOURCES_PATH", str(config_file))
 
+
+@pytest.fixture(autouse=True)
+def _isolate_hui_profiles(monkeypatch, tmp_path):
+    """Prevent sibling ../oql-scenario/layers/hardware/hui-profiles.oql from leaking into tests."""
+    from oqlos.hardware.hui_profiles_oql import clear_oql_hui_profiles_cache
+
+    monkeypatch.setenv("OQLOS_HUI_PROFILES_OQL", str(tmp_path / "missing-hui-profiles.oql"))
+    clear_oql_hui_profiles_cache()
+    yield
+    clear_oql_hui_profiles_cache()
+
