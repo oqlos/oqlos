@@ -2,7 +2,7 @@
 
 - **ID**: ticket-008
 - **Owner**: agent:opencode
-- **Status**: IN_PROGRESS
+- **Status**: DONE
 - **Workflow state**: EDIT
 
 ## Goal and scope
