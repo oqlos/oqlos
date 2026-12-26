@@ -1,0 +1,78 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-031",
+  "summary": "Refresh uv.lock for pinned uv==0.11.9 check",
+  "workstream": "integration",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P2",
+    "origin": "health"
+  },
+  "allowedPaths": [
+    "project/ticket-031/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "uv.lock"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "83648a08ea4490867f09165af51b3430e4232511",
+    "targetBranch": "main",
+    "outcome": "Refresh editable workspace versions in uv.lock with exact CI-pinned uv==0.11.9 so static-analysis uv lock --check passes on main.",
+    "nonGoals": [
+      "No external dependency version upgrades or pyproject.toml edits."
+    ],
+    "complexity": "XS",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 1,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Update only the 3 local editable package versions already bumped on main (oqlos 0.1.42->0.1.45, oqlos-core 0.2.3->0.2.4, oqlos-models 0.2.1->0.2.2) using uv==0.11.9.",
+      "components": [
+        {
+          "name": "dependency-lock",
+          "paths": [
+            "uv.lock"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the commit or restore uv.lock from 83648a08ea4490867f09165af51b3430e4232511."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "uvx --from uv==0.11.9 uv lock --check"
+        ],
+        "evidence": "uv 0.11.9 resolved 158 packages and uv lock --check exited 0 (4 insertions, 4 deletions)."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "bash ./project/governance-check.sh"
+        ],
+        "evidence": "Governance gate passes on delivery branch."
+      }
+    ]
+  }
+}
