@@ -51,8 +51,8 @@ class GpioDriver(HardwareProtocol):
             val = self._lines.get(pin, 0)
             logger.debug(f"GPIO READ pin {pin}: {val}")
             return val
-        except ValueError:
-            raise ValueError(f"Invalid GPIO address: {address}")
+        except ValueError as exc:
+            raise ValueError(f"Invalid GPIO address: {address}") from exc
 
     async def write(self, address: str, value: Any, **kwargs: Any) -> bool:
         """
@@ -71,8 +71,8 @@ class GpioDriver(HardwareProtocol):
             self._lines[pin] = val
             logger.debug(f"GPIO WRITE pin {pin}: {val}")
             return True
-        except ValueError:
-            raise ValueError(f"Invalid GPIO address: {address}")
+        except ValueError as exc:
+            raise ValueError(f"Invalid GPIO address: {address}") from exc
 
     async def discover(self) -> list[dict[str, Any]]:
         """List active/configured GPIO pins."""
