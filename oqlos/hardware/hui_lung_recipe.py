@@ -11,12 +11,12 @@ from oqlos.hardware.tic249_units import (
     steps_per_second_to_raw,
 )
 
-HUI_AL_LUNG_VALVE_ID = "valve-4"
-HUI_LUNG_STROKE_STEPS = 1_000_000
-HUI_LUNG_MAX_SPEED_STEPS_PER_S = 10_000
-HUI_LUNG_PAUSE_SECONDS = TIC249_DEFAULT_LUNG_PAUSE_SECONDS
-HUI_LUNG_RAMP_SECONDS = TIC249_DEFAULT_LUNG_RAMP_SECONDS
-HUI_LUNG_DEFAULT_CYCLES = 1_000_000
+HUI_AL_LUNG_VALVE_ID = "valve-7"
+HUI_LUNG_STROKE_STEPS = 4531
+HUI_LUNG_MAX_SPEED_STEPS_PER_S = 11_000
+HUI_LUNG_PAUSE_SECONDS = 0.0
+HUI_LUNG_RAMP_SECONDS = 0.0
+HUI_LUNG_DEFAULT_CYCLES = 150
 
 
 def build_hui_lung_reciprocate_args() -> dict[str, Any]:
@@ -27,7 +27,7 @@ def build_hui_lung_reciprocate_args() -> dict[str, Any]:
     )
     return {
         "direction": "right",
-        "start_direction": "right",
+        "start_direction": "left",
         "limit_mode": "reverse_on_limit",
         "steps": HUI_LUNG_STROKE_STEPS,
         "stroke_steps": HUI_LUNG_STROKE_STEPS,

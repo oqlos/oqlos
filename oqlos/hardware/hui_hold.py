@@ -12,12 +12,12 @@ from oqlos.hardware.hui_readiness import required_plugins_failure
 from oqlos.hardware.valve_controller import gateway_valve_controllers
 
 HUI_HOLD_PROFILES: dict[str, dict[str, Any]] = {
-    "head-inflate": {"valves_on": ("valve-5", "valve-2"), "pump_pct": 70.0},
-    "head-deflate": {"valves_on": ("valve-3", "valve-6"), "pump_pct": 70.0},
-    "lp-pwm-plus5": {"valves_on": ("valve-5",), "pump_pct": 50.0},
-    "lp-pwm-plus10": {"valves_on": ("valve-5",), "pump_pct": 100.0},
-    "lp-pwm-minus5": {"valves_on": ("valve-6",), "pump_pct": 50.0},
-    "lp-pwm-minus10": {"valves_on": ("valve-6",), "pump_pct": 100.0},
+    "head-inflate": {"valves_on": ("valve-2",), "pump_pct": 70.0},
+    "head-deflate": {"valves_on": ("valve-3",), "pump_pct": 70.0},
+    "lp-pwm-plus5": {"valves_on": ("valve-5",), "pump_pct": 15.0},
+    "lp-pwm-plus10": {"valves_on": ("valve-5",), "pump_pct": 50.0},
+    "lp-pwm-minus5": {"valves_on": ("valve-6",), "pump_pct": 15.0},
+    "lp-pwm-minus10": {"valves_on": ("valve-6",), "pump_pct": 50.0},
     "lp-bleed": {"valves_on": ("valve-4",), "pump_pct": 0.0},
 }
 

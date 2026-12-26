@@ -141,8 +141,7 @@ def test_hui_hold_profile_runs_inside_oqlos(monkeypatch) -> None:
     payload = run(hui_actions.start_hui_hold(gateway, "head-inflate"))
 
     assert payload["ok"] is True
-    assert gateway.calls[-3:] == [
-        ("valve", "valve-5", True),
+    assert gateway.calls[-2:] == [
         ("valve", "valve-2", True),
         ("pump", 70.0),
     ]
@@ -159,7 +158,7 @@ def test_hui_hold_uses_exact_stacknet_replace_without_separate_bulk_off(
     assert payload["ok"] is True
     # With skip_idle_pump_off defaulting to True, idle start skips redundant pump off
     assert gateway.calls == [
-        ("replace_valves_exact", ("valve-5", "valve-2")),
+        ("replace_valves_exact", ("valve-2",)),
         ("pump", 70.0),
     ]
 
@@ -170,7 +169,7 @@ def test_hui_hold_uses_exact_stacknet_replace_without_separate_bulk_off(
     assert gateway.calls == [
         ("pump", 0.0),
         ("replace_valves_exact", ("valve-5",)),
-        ("pump", 50.0),
+        ("pump", 15.0),
     ]
 
 
@@ -188,7 +187,7 @@ def test_hui_hold_repress_reasserts_without_pump_off_or_stagger(
 
     assert second["ok"] is True
     assert gateway.calls == [
-        ("replace_valves_exact", ("valve-5", "valve-2")),
+        ("replace_valves_exact", ("valve-2",)),
         ("pump", 70.0),
     ]
     stages = [item["stage"] for item in second["timeline"]]
@@ -387,7 +386,7 @@ def test_hui_artificial_lung_uses_tic249_plugin_recipe(monkeypatch) -> None:
     payload = run(hui_actions.start_hui_artificial_lung(gateway))
 
     assert payload["ok"] is True
-    valve_open = ("valve", "valve-4", True)
+    valve_open = ("valve", "valve-7", True)
     motor_connect = ("plugin", "motor-tic249")
     assert valve_open in gateway.calls
     assert motor_connect in gateway.calls
@@ -396,11 +395,11 @@ def test_hui_artificial_lung_uses_tic249_plugin_recipe(monkeypatch) -> None:
     args = plugin.commands[0][1]
     assert args["direction"] == "right"
     assert args["limit_mode"] == "reverse_on_limit"
-    assert args["steps"] == 1_000_000
-    assert args["speed"] == 100_000_000
-    assert args["pause"] == 0.5
-    assert args["ramp_seconds"] == 0.5
-    assert args["acceleration"] == 2_000_000
+    assert args["steps"] == 4531
+    assert args["speed"] == 110_000_000
+    assert args["pause"] == 0.0
+    assert args["ramp_seconds"] == 0.0
+    assert args["acceleration"] == 2_147_483_647
 
 
 def test_hui_artificial_lung_fails_fast_before_motion_when_valve_is_unavailable() -> (
@@ -481,7 +480,7 @@ def test_stop_hui_artificial_lung_closes_the_configured_valve() -> None:
 
     assert payload["ok"] is True
     assert ("stop_lung",) in gateway.calls
-    assert ("valve", "valve-4", False) in gateway.calls
+    assert ("valve", "valve-7", False) in gateway.calls
 
 
 def test_stop_hui_artificial_lung_uses_overridden_valve(monkeypatch) -> None:
@@ -517,7 +516,7 @@ def test_stop_hui_artificial_lung_exposes_structured_hardware_failure() -> None:
     assert payload["status_code"] == 503
     assert payload["safe_to_retry"] is True
     assert payload["unavailable_hardware_ids"] == ["motor-tic249"]
-    assert ("valve", "valve-4", False) in gateway.calls
+    assert ("valve", "valve-7", False) in gateway.calls
 
 
 def test_stop_hui_artificial_lung_blames_the_valve_when_the_motor_stopped() -> None:
@@ -534,8 +533,8 @@ def test_stop_hui_artificial_lung_blames_the_valve_when_the_motor_stopped() -> N
     payload = run(hui_actions.stop_hui_artificial_lung(gateway))
 
     assert payload["ok"] is False
-    assert payload["error"] == "Valve valve-4 close was not confirmed"
-    assert payload["public_message"] == "Valve valve-4 close was not confirmed"
+    assert payload["error"] == "Valve valve-7 close was not confirmed"
+    assert payload["public_message"] == "Valve valve-7 close was not confirmed"
     assert payload["unavailable_hardware_ids"] == controllers
     assert "motor-tic249" not in payload["unavailable_hardware_ids"]
     assert ("stop_lung",) in gateway.calls
@@ -969,7 +968,7 @@ def test_m5_output_aliases_cover_all_sixteen_channels():
 def test_head_deflate_profile_pump_percent():
     profiles = hui_hold.get_hui_hold_profiles()
     assert profiles["head-deflate"]["pump_pct"] == 70.0
-    assert profiles["head-deflate"]["valves_on"] == ("valve-3", "valve-6")
+    assert profiles["head-deflate"]["valves_on"] == ("valve-3",)
 
 
 def test_stop_hui_hold_honors_min_hold_ms(monkeypatch):

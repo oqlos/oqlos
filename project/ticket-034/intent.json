@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-034",
+  "summary": "Align HUI hold and artificial-lung defaults with calibrated hui-profiles.oql",
+  "workstream": "application",
+  "classification": {
+    "kind": "SERVICE",
+    "priority": "P1",
+    "origin": "requested"
+  },
+  "allowedPaths": [
+    "project/ticket-034/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "oqlos/hardware/hui_hold.py",
+    "oqlos/hardware/hui_lung_recipe.py",
+    "tests/firmware/test_hui_actions.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "8a8b108be8511744e3d0f598f3b927eff31fb4ec",
+    "targetBranch": "main",
+    "outcome": "HUI hold and artificial-lung defaults match calibrated oql-scenario/layers/hardware/hui-profiles.oql (valve-7, 4531 steps, head-inflate valve-2, head-deflate valve-3, lp-pwm 15%/50%).",
+    "nonGoals": [
+      "Do not modify oql-scenario calibration or historical redeploy/122 snapshot."
+    ],
+    "complexity": "M",
+    "estimatedMinutes": 10,
+    "budgets": {
+      "maxImplementationFiles": 3,
+      "maxAffectedComponents": 2,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Update HUI_HOLD_PROFILES, HUI_AL_LUNG_VALVE_ID/recipe constants, and corresponding unit test assertions.",
+      "components": [
+        {
+          "name": "hui-defaults",
+          "paths": [
+            "oqlos/hardware/hui_hold.py",
+            "oqlos/hardware/hui_lung_recipe.py"
+          ]
+        },
+        {
+          "name": "hui-tests",
+          "paths": [
+            "tests/firmware/test_hui_actions.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the merge commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "pytest -q tests/firmware/test_hui_actions.py tests/firmware/test_hui_profiles_oql.py tests/firmware/test_hui_profile_source_api.py tests/firmware/test_hardware_hui_routes.py tests/firmware/test_hardware_configuration.py",
+          "./project/governance-check.sh"
+        ],
+        "evidence": "project/ticket-034/README.md"
+      }
+    ]
+  }
+}
