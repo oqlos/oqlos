@@ -154,6 +154,7 @@ jobs:
           pytest -q
           --rootdir=${{ github.workspace }}
           -o pythonpath=[]
+          -o addopts=--import-mode=prepend
           ${{ github.workspace }}/tests
           ${{ github.workspace }}/packages/oqlos-core/tests
           ${{ github.workspace }}/packages/oqlos-models/tests
