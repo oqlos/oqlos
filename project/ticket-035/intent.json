@@ -1,0 +1,81 @@
+{
+  "schema": "new-project.intent/v3",
+  "ticket": "ticket-035",
+  "summary": "Support declarative CALL 'LUNG' TABLE/COLUMN/ROW/END directives in OQL adapter",
+  "workstream": "application",
+  "classification": {
+    "kind": "BUG",
+    "priority": "P1",
+    "origin": "regression"
+  },
+  "allowedPaths": [
+    "project/ticket-035/**",
+    "TODO.md",
+    "project/TICKETS.md",
+    "packages/oqlos-core/src/oqlos/core/_oql_adapter.py",
+    "tests/test_oql_scenarios.py"
+  ],
+  "forbiddenPaths": [
+    "project/ticket-*/user-*.md"
+  ],
+  "stacks": [],
+  "dependsOn": [],
+  "conflictsWith": [],
+  "integrationTicket": null,
+  "delivery": {
+    "acceptedBaseSha": "4c345f0fc1424d213694f696d1bfa6c1536919eb",
+    "targetBranch": "main",
+    "outcome": "OQL adapter validates and lowers declarative CALL 'LUNG' TABLE/COLUMN/ROW/END directives as log actions so lung-al-nc-sc.oql and lung-observation-nc-sc.oql pass dry-run and validate in CI without inventing hardware actuation.",
+    "nonGoals": [
+      "No hardware actuation or lung motor control changes",
+      "No changes to oql-scenario files"
+    ],
+    "complexity": "S",
+    "estimatedMinutes": 15,
+    "budgets": {
+      "maxImplementationFiles": 2,
+      "maxAffectedComponents": 1,
+      "maxPublicInterfaceChanges": 0,
+      "maxRuntimeDependencies": 0
+    },
+    "architecture": {
+      "status": "accepted",
+      "decision": "Validate the four declarative CALL 'LUNG' forms (TABLE, COLUMN, ROW, END) in _lower_call when no MACRO LUNG overrides them; emit log actions for valid forms and fail closed with error actions for malformed forms.",
+      "components": [
+        {
+          "name": "oql-adapter",
+          "paths": [
+            "packages/oqlos-core/src/oqlos/core/_oql_adapter.py",
+            "tests/test_oql_scenarios.py"
+          ]
+        }
+      ],
+      "responsibilityChanges": false,
+      "interfaceChanges": [],
+      "dataChanges": [],
+      "ui": {
+        "impact": "none",
+        "states": [],
+        "evidence": []
+      },
+      "rollback": "Revert the merge commit."
+    },
+    "runtimeDependencies": [],
+    "validation": [
+      {
+        "criterion": "AC-01",
+        "commands": [
+          "pytest tests/test_oql_scenarios.py tests/test_oql_parser_v3.py -q"
+        ],
+        "evidence": "All oql-scenario files including lung-al-nc-sc.oql and lung-observation-nc-sc.oql pass dry-run and validate; malformed CALL 'LUNG' fails closed."
+      },
+      {
+        "criterion": "AC-02",
+        "commands": [
+          "PYTHONDONTBYTECODE=1 ./project/governance-check.sh"
+        ],
+        "evidence": "Governance check passes with 0 errors and 0 warnings."
+      }
+    ]
+  }
+}
