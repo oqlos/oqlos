@@ -166,11 +166,54 @@ def _lower_include(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) -> "l
     return []
 
 
+_LUNG_STATS = frozenset({"MIN", "MAX", "AVG", "DELTA"})
+
+
+def _valid_lung_directive(args: list[str]) -> bool:
+    """Validate declarative Connect Scenario ``CALL 'LUNG'`` table directives."""
+    if not args or any(not isinstance(a, str) or not a.strip() for a in args):
+        return False
+    action = args[0]
+    if action == "END":
+        return len(args) == 1
+    if action == "TABLE":
+        if len(args) == 6:
+            return args[2] == "LABEL" and args[4] == "EVERY"
+        if len(args) == 8:
+            return args[2] == "LABEL" and args[4] == "EVERY" and args[6] == "MOTION"
+        return False
+    if action == "COLUMN":
+        return (
+            len(args) == 8
+            and args[2] == "LABEL"
+            and args[4] in _LUNG_STATS
+            and args[6] == "UNIT"
+        )
+    if action == "ROW":
+        if len(args) == 4:
+            return args[2] == "LABEL"
+        if len(args) == 6:
+            return args[2] == "LABEL" and args[4] == "FOR"
+        return False
+    return False
+
+
 def _lower_call(cmd: OqlCmd, macros: "_MacroRegistry", visiting: tuple) -> "list[CqlAction]":
     macro_name = cmd.args["macro"]
     args = list(cmd.args.get("args") or [])
     body = macros.get(macro_name)
     if body is None:
+        if macro_name == "LUNG":
+            if _valid_lung_directive(args):
+                # Declarative recording directive: log without inventing hardware actuation.
+                return [CqlAction(kind="log", args=f"LUNG {' '.join(args)}", raw=cmd.raw)]
+            return [
+                CqlAction(
+                    kind="error",
+                    args=f"Nieprawidłowa dyrektywa LUNG: {' '.join(args)}",
+                    raw=cmd.raw,
+                )
+            ]
         return [CqlAction(kind="error", args=f"Nieznane makro: {macro_name}", raw=cmd.raw)]
     if macro_name in visiting:
         return [CqlAction(kind="error", args=f"Rekurencyjne makro: {macro_name}", raw=cmd.raw)]
